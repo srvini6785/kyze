@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Explorar · Kyze</title>
+  <link rel="icon" href="/simbolo.png">
+  <script src="/theme.js"></script>
+  <link rel="preload" href="/fold.jpg" as="image"><link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Pular para o conteúdo</a>
+  <header class="topbar">
+    <div class="wrap header-inner">
+      <a href="#catalogo" class="brand" aria-label="Kyze, início"><img src="/logo.png" alt="Kyze"></a>
+      <nav aria-label="Navegação principal" class="nav">
+        <a href="#catalogo" data-nav="catalogo">Explorar</a>
+        <a href="#profissional" data-nav="profissional">Área profissional</a>
+        <a href="#mensagens" data-nav="mensagens">Mensagens</a>
+      </nav>
+      <div class="head-actions">
+        <label class="theme-control"><span aria-hidden="true">◐</span><select id="theme" aria-label="Tema de exibição"><option value="auto">Sistema</option><option value="light">Claro</option><option value="dark">Escuro</option></select></label>
+        <a class="button account" href="#painel" id="account">Entrar</a>
+      </div>
+    </div>
+  </header>
+  <main id="main" class="wrap" tabindex="-1"></main>
+  <p id="notice" role="status" aria-live="polite"></p>
+  <footer><div class="wrap foot-inner"><a class="brand" href="#catalogo" aria-label="Kyze, início"><img src="/logo.png" alt="Kyze"></a><span>Marketplace de serviços digitais</span><a href="#atendimento">Atendimento ↗</a></div></footer>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
+
