@@ -1,0 +1,67 @@
+name: kyze
+services:
+  app:
+    build: .
+    image: kyze-app:local
+    restart: unless-stopped
+    init: true
+    environment:
+      PUBLIC_ORIGIN: https://${KYZE_DOMAIN:?Defina KYZE_DOMAIN}
+      TRUST_EDGE: "1"
+      ASAAS_ENV: ${ASAAS_ENV:-sandbox}
+      ASAAS_API_KEY: ${ASAAS_API_KEY:-}
+      ASAAS_WEBHOOK_TOKEN: ${ASAAS_WEBHOOK_TOKEN:-}
+      ASAAS_ESCROW_CONFIRMED: ${ASAAS_ESCROW_CONFIRMED:-no}
+      SELLER_SHARE_BPS: ${SELLER_SHARE_BPS:-}
+    volumes:
+      - marketplace:/app/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    security_opt:
+      - no-new-privileges:true
+  edge:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      KYZE_DOMAIN: ${KYZE_DOMAIN:?Defina KYZE_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - caddy_config:/config
+  backup:
+    image: kyze-app:local
+    command: ["node","src/backup.js"]
+    init: true
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    volumes:
+      - marketplace:/app/data
+      - backups:/app/backups
+  equipe:
+    image: kyze-app:local
+    command: ["node","src/console.js"]
+    init: true
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3091:3091"
+    volumes:
+      - marketplace:/app/data
+volumes:
+  marketplace:
+  certificates:
+  caddy_config:
+  backups:

@@ -1,0 +1,8 @@
+*
+!package.json
+!src/
+!src/**
+!web/
+!web/**
+!logo.png
+!simbolo.png
