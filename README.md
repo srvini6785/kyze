@@ -1,5 +1,13 @@
 # Kyze
 
+## Catálogo no Cloudflare Workers
+
+Na integração Git da Cloudflare, use a raiz do repositório e o comando de deploy `npx wrangler deploy`. O Wrangler prepara os arquivos públicos e cria o Durable Object SQLite da Kyze na primeira publicação. O Worker atende a interface e a API no mesmo domínio. Para testar localmente, execute `npx wrangler dev`.
+
+O primeiro banco do Worker começa vazio. Instalações Node existentes mantêm seu próprio SQLite. O painel de equipe e os backups descritos abaixo operam no banco da VPS. O catálogo do Worker lista os serviços publicados de profissionais aprovados no banco do Worker.
+
+Após publicar, abra `/api/me` em uma janela anônima para conferir a resposta `{"user":null}`. Em `/api/catalog`, confira as listas de categorias e serviços. Se usar pagamentos no Worker, configure `PUBLIC_ORIGIN` com o endereço HTTPS público e as credenciais do Asaas no ambiente do Worker.
+
 ## Hospedar
 
 Use uma VPS Linux com Docker e o plugin Compose. Aponte o registro A do domínio para o IPv4 da VPS. Se usar AAAA, o IPv6 também deve chegar à VPS. Libere as portas TCP 80 e 443. Extraia este pacote, entre na pasta e execute:

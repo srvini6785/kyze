@@ -46,18 +46,36 @@ function announce(message) {
   noticeTimer = setTimeout(() => { notice.textContent = '' }, 7000)
 }
 async function api(path, body) {
-  const response = await fetch('/api/'+path, body ? {
-    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)
-  } : {})
-  const result = await response.json()
-  if (!response.ok) throw Error(result.error || 'Não foi possível carregar os dados.')
+  let response, result
+  try {
+    response = await fetch('/api/'+path, body ? {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)
+    } : {})
+    result = await response.json()
+  } catch {
+    throw Error('Não foi possível carregar os dados da Kyze. Tente novamente em instantes.')
+  }
+  if (!response.ok || !result || typeof result !== 'object') {
+    throw Error(result?.error || 'Não foi possível carregar os dados.')
+  }
   return result
+}
+async function loadCatalog(params) {
+  try {
+    const data = await api('catalog?'+params)
+    if (!Array.isArray(data.services) || !Array.isArray(data.categories)) {
+      throw Error('Não foi possível ler os serviços da Kyze. Tente novamente em instantes.')
+    }
+    return data
+  } catch (error) {
+    return {error:error.message}
+  }
 }
 function routeLink(route, params = {}) {
   const query = new URLSearchParams(Object.entries(params).filter(([,value]) => value !== '' && value != null))
   return '#'+route+(query.size ? '?'+query : '')
 }
-const options = selected => categories.map(c => '<option '+(selected===c?'selected':'')+'>'+esc(c)+'</option>').join('')
+const options = (selected, entries=categories) => entries.map(c => '<option '+(selected===c?'selected':'')+'>'+esc(c)+'</option>').join('')
 const input = (label,name,type='text',extra='') => '<label>'+label+'<input required name="'+name+'" type="'+type+'" '+extra+'></label>'
 const area = (label,name,min,max,value='') => '<label>'+label+'<textarea required name="'+name+'" minlength="'+min+'" maxlength="'+max+'">'+esc(value)+'</textarea></label>'
 const form = (action,fields,button) => '<form class="fields" data-action="'+action+'">'+fields+'<button>'+button+icon('arrow')+'</button></form>'
@@ -110,23 +128,24 @@ function orderPage({orders,events,paymentsEnabled,sellerShare}){
 function cards(services) {
   return '<div class="service-grid">'+services.map(s => {
     const saved = panel?.favorites.some(f=>f.id===s.id)
-    const favorite = user ? '<button class="icon-button" aria-label="'+(saved?'Remover dos favoritos':'Salvar nos favoritos')+'" aria-pressed="'+saved+'" data-favorite="'+s.id+'" data-saved="'+!saved+'">'+icon('heart')+'</button>' : ''
+    const favorite = user && panel ? '<button class="icon-button" aria-label="'+(saved?'Remover dos favoritos':'Salvar nos favoritos')+'" aria-pressed="'+saved+'" data-favorite="'+s.id+'" data-saved="'+!saved+'">'+icon('heart')+'</button>' : ''
     return '<article class="service-card"><div class="card-top"><span class="pill">'+esc(s.category)+'</span>'+favorite+'</div><h3><a href="#servico?id='+s.id+'">'+esc(s.title)+'</a></h3><p class="body-copy">'+esc(s.description)+'</p><p class="byline">'+esc(s.name)+'</p><div class="price-row"><strong>'+money(s.price)+'</strong><span>'+icon('clock')+s.days+' '+(s.days===1?'dia':'dias')+'</span></div>'+buttonLink('#servico?id='+s.id,'Ver serviço')+(user?'<button class="secondary" data-chat="'+s.id+'">'+icon('chat')+'Conversar</button>':buttonLink('#entrar','Entre para salvar'))+'</article>'
   }).join('')+'</div>'
 }
 function catalog(cat,params) {
+  const entries = cat.categories || (categories.length ? categories : featured.map(([value])=>value))
   const q=params.get('q')||'', category=params.get('category')||''
   const url = updates => esc(routeLink('catalogo',{q,category,...updates}))
   const categoryTile = ([value,label,symbol]) => '<a class="category-tile" href="'+url({category:value})+'" '+(category===value?'aria-current="true"':'')+'>'+icon(symbol)+'<span>'+esc(label)+'</span>'+icon('diagonal')+'</a>'
-  const finder = '<form class="finder" data-action="search"><label class="query">'+icon('search')+'<input name="q" aria-label="Buscar serviço ou profissional" type="search" maxlength="120" value="'+esc(q)+'" placeholder="Qual serviço você procura?"></label><label class="category-select"><select aria-label="Categoria" name="category"><option value="">Todas as categorias</option>'+options(category)+'</select></label><button>Buscar '+icon('arrow')+'</button></form>'
+  const finder = '<form class="finder" data-action="search"><label class="query">'+icon('search')+'<input name="q" aria-label="Buscar serviço ou profissional" type="search" maxlength="120" value="'+esc(q)+'" placeholder="Qual serviço você procura?"></label><label class="category-select"><select aria-label="Categoria" name="category"><option value="">Todas as categorias</option>'+options(category,entries)+'</select></label><button>Buscar '+icon('arrow')+'</button></form>'
   const filtered=Boolean(q||category)
   const resultTitle = filtered?'Resultados da busca':'Serviços disponíveis'
   return '<section class="hero"><div class="hero-content"><h1>Encontre quem<br><em>faz acontecer.</em></h1><p>Encontre profissionais de design, tecnologia e criação para o seu projeto.</p></div></section>'+finder+
     '<section class="categories">'+section('Explore por categoria','<button class="text-button" data-categories aria-expanded="false" aria-controls="all-categories">Ver todas '+icon('arrow')+'</button>')+
-    '<div class="category-grid">'+featured.filter(([value])=>categories.includes(value)).map(categoryTile).join('')+'</div><div id="all-categories" class="all-categories" hidden>'+categories.map(c=>'<a href="'+url({category:c})+'">'+esc(c)+'</a>').join('')+'</div></section>'+
+    '<div class="category-grid">'+featured.filter(([value])=>entries.includes(value)).map(categoryTile).join('')+'</div><div id="all-categories" class="all-categories" hidden>'+entries.map(c=>'<a href="'+url({category:c})+'">'+esc(c)+'</a>').join('')+'</div></section>'+
     '<section class="listings">'+section(resultTitle,filtered?'<a class="text-button" href="#catalogo">Limpar filtros ×</a>':'')+
     (filtered?'<div class="chips">'+[q,category].filter(Boolean).map(v=>'<span class="pill">'+esc(v)+'</span>').join('')+'</div>':'')+
-    (cat.services.length?cards(cat.services):filtered?empty('search','Nenhum serviço encontrado','Tente outro termo ou escolha uma categoria diferente.'):empty('bag','O catálogo aguarda os primeiros serviços.','Ofereça seu trabalho na Kyze e prepare seu primeiro anúncio.',buttonLink('#profissional','Oferecer um serviço '+icon('diagonal'))))+
+    (cat.error?empty('support','Não foi possível carregar os serviços.',esc(cat.error),'<button data-refresh>Tentar novamente</button>'):cat.services.length?cards(cat.services):filtered?empty('search','Nenhum serviço encontrado','Tente outro termo ou escolha uma categoria diferente.'):empty('bag','O catálogo aguarda os primeiros serviços.','Ofereça seu trabalho na Kyze e prepare seu primeiro anúncio.',buttonLink('#profissional','Oferecer um serviço '+icon('diagonal'))))+
     '<nav class="pagination" aria-label="Páginas de serviços">'+(cat.page>1?buttonLink(routeLink('catalogo',{q,category,page:cat.page-1}),'Anterior'):'')+(cat.more?buttonLink(routeLink('catalogo',{q,category,page:cat.page+1}),'Próxima página'):'')+'</nav></section>'
 }
 function auth(register, target) {
@@ -179,10 +198,21 @@ async function render() {
   const {route,params}=locationState()
   main.setAttribute('aria-busy','true')
   try {
-    const [me,cat]=await Promise.all([api('me'),api('catalog?'+params)])
-    const account=me.user?await api('panel'):null
+    const publicCatalog = route === 'catalogo'
+    const session = api('me')
+    const [me,cat] = await Promise.all([
+      publicCatalog ? session.catch(()=>({user:null})) : session,
+      publicCatalog ? loadCatalog(params)
+        : route==='profissional' && !categories.length ? api('catalog') : null
+    ])
+    let account=null
+    if(me.user){
+      if(publicCatalog) account=await api('panel').catch(()=>null)
+      else account=await api('panel')
+    }
     if(current!==version)return
-    user=me.user; panel=account; categories=cat.categories
+    user=me.user; panel=account
+    if(cat?.categories)categories=cat.categories
     document.querySelector('#account').textContent=user?'Minha conta':'Entrar'
     document.querySelectorAll('[data-nav]').forEach(a=>{
       if(a.dataset.nav===route)a.setAttribute('aria-current','page')
