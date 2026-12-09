@@ -6,7 +6,7 @@
   <meta name="description" content="Encontre profissionais de design, tecnologia e criação para tirar seu projeto do papel na Kyze.">
   <meta name="theme-color" content="#101b32">
   <title>Explorar · Kyze</title>
-  <link rel="icon" href="/simbolo.png">
+  <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png">
   <script src="/theme.js"></script>
   <link rel="preload" href="/fold.jpg" as="image"><link rel="stylesheet" href="/style.css">
 </head>
@@ -22,7 +22,15 @@
         <a href="#pedidos" data-nav="pedidos" id="orders-nav" hidden>Pedidos</a>
       </nav>
       <div class="head-actions">
-        <label class="theme-control"><span aria-hidden="true">◐</span><select id="theme" aria-label="Tema de exibição"><option value="auto">Sistema</option><option value="light">Claro</option><option value="dark">Escuro</option></select></label>
+        <button id="theme-toggle" class="icon-button theme-toggle" type="button" aria-label="Mudar para tema escuro" aria-pressed="false" title="Mudar tema" data-tooltip="Alternar tema claro e escuro">
+          <svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>
+          <svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 15.3A8.8 8.8 0 0 1 8.7 3.8 9 9 0 1 0 20.2 15.3Z"/><path class="theme-star" d="m17.5 3 .5 1.5 1.5.5-1.5.5-.5 1.5L17 5.5l-1.5-.5 1.5-.5Z"/></svg>
+        </button>
+        <a class="icon-button header-favorites" href="#favoritos" id="favorites-nav" data-nav="favoritos" aria-label="Favoritos" title="Serviços favoritos" data-tooltip="Seus serviços favoritos" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 4.6a5.4 5.4 0 0 0-7.6 0L12 5.8l-1.2-1.2a5.4 5.4 0 0 0-7.6 7.6l1.2 1.2L12 21l7.6-7.6 1.2-1.2a5.4 5.4 0 0 0 0-7.6Z"/></svg><span class="favorite-count" aria-hidden="true"></span></a>
+        <a class="discord-link" href="https://discord.gg/GhUW4hmUb5" target="_blank" rel="noopener noreferrer" aria-label="Servidor oficial da Kyze no Discord" title="Discord oficial" data-tooltip="Entrar no Discord oficial">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.7 5.2a18 18 0 0 0-4.4-1.4l-.6 1.2a16 16 0 0 0-5.4 0l-.6-1.2a18 18 0 0 0-4.4 1.4C1.5 9.4.8 13.5 1.2 17.5a18 18 0 0 0 5.4 2.7l1.2-2a11 11 0 0 1-1.9-.9l.5-.4a12.8 12.8 0 0 0 11.2 0l.5.4a11 11 0 0 1-1.9.9l1.2 2a18 18 0 0 0 5.4-2.7c.5-4.6-.8-8.7-3.1-12.3ZM8.8 14.5c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2Zm6.4 0c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2Z"/></svg>
+          <span>Discord</span>
+        </a>
         <a class="button account" href="#painel" id="account">Entrar</a>
       </div>
     </div>

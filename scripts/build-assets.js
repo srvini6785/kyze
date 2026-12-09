@@ -2,7 +2,7 @@ import { copyFile, mkdir } from 'node:fs/promises'
 
 const out = new URL('../dist/', import.meta.url)
 await mkdir(out, { recursive: true })
-for (const name of ['index.html', 'app.js', 'theme.js', 'motion.js', 'style.css', 'fold.jpg']) {
+for (const name of ['index.html', 'app.js', 'theme.js', 'motion.js', 'style.css', 'fold.jpg', 'favicon.png']) {
   await copyFile(new URL('../web/' + name, import.meta.url), new URL(name, out))
 }
 for (const name of ['logo.png', 'simbolo.png']) {

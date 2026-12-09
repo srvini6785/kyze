@@ -1,11 +1,55 @@
 const main = document.querySelector('#main')
 const notice = document.querySelector('#notice')
-const theme = document.querySelector('#theme')
-theme.value = document.documentElement.dataset.theme || 'auto'
-theme.onchange = () => {
-  document.documentElement.dataset.theme = theme.value
-  try { localStorage.setItem('kyze-theme', theme.value) } catch {}
+const themeButton = document.querySelector('#theme-toggle')
+const themeMedia = window.matchMedia?.('(prefers-color-scheme: dark)') || {matches:false,addEventListener(){}}
+const prefersReducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+let cleanupControls = () => {}
+const appliedTheme = () => {
+  const preference = document.documentElement.dataset.theme
+  return preference === 'system' ? (themeMedia.matches ? 'dark' : 'light') : preference
 }
+function updateThemeButton() {
+  const dark = appliedTheme() === 'dark'
+  if (themeButton?.setAttribute) {
+    themeButton.setAttribute('aria-label', dark ? 'Mudar para tema claro' : 'Mudar para tema escuro')
+    themeButton.setAttribute('aria-pressed', String(dark))
+    themeButton.title = dark ? 'Mudar para tema claro' : 'Mudar para tema escuro'
+  }
+  document.querySelector('meta[name="theme-color"]').content = dark ? '#0b1020' : '#f4f7fc'
+}
+themeButton?.addEventListener('click', () => {
+  const next = appliedTheme() === 'dark' ? 'light' : 'dark'
+  const apply = () => {
+    document.documentElement.dataset.theme = next
+    try { localStorage.setItem('kyze-theme', next) } catch {}
+    updateThemeButton()
+  }
+  if (document.startViewTransition && !prefersReducedMotion()) {
+    const rect = themeButton.getBoundingClientRect()
+    document.documentElement.style.setProperty('--theme-x', (rect.left + rect.width / 2) + 'px')
+    document.documentElement.style.setProperty('--theme-y', (rect.top + rect.height / 2) + 'px')
+    try { document.startViewTransition(apply) } catch { apply() }
+  } else {
+    document.documentElement.classList.add('theme-transition')
+    apply()
+    setTimeout(() => document.documentElement.classList.remove('theme-transition'), 450)
+  }
+})
+themeMedia.addEventListener?.('change', () => {
+  if (document.documentElement.dataset.theme === 'system') updateThemeButton()
+})
+updateThemeButton()
+document.addEventListener?.('pointerdown', event => {
+  const target = event.target.closest('button:not(.text-button):not(.kyze-select__trigger),a.button')
+  if (!target || target.disabled) return
+  const rect = target.getBoundingClientRect()
+  target.style.setProperty('--ripple-x', (event.clientX - rect.left) + 'px')
+  target.style.setProperty('--ripple-y', (event.clientY - rect.top) + 'px')
+  target.classList.remove('ripple-active')
+  void target.offsetWidth
+  target.classList.add('ripple-active')
+  setTimeout(() => target.classList.remove('ripple-active'), 600)
+})
 document.querySelector('.skip').onclick = event => { event.preventDefault(); main.focus() }
 
 const escapeMap = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
@@ -50,6 +94,7 @@ const profileStatus = {pending:'Aguardando verificação',approved:'Aprovado',su
 const serviceStatus = {draft:'Rascunho',published:'Publicado',archived:'Arquivado'}
 let categories = [], user, panel, version = 0, noticeTimer
 let cleanupMotion = () => {}
+let selectSequence = 0
 function announce(message) {
   clearTimeout(noticeTimer)
   notice.textContent = message
@@ -86,8 +131,8 @@ function routeLink(route, params = {}) {
   return '#'+route+(query.size ? '?'+query : '')
 }
 const options = (selected, entries=categories) => entries.map(c => '<option '+(selected===c?'selected':'')+'>'+esc(c)+'</option>').join('')
-const input = (label,name,type='text',extra='') => '<label>'+label+'<input required name="'+name+'" type="'+type+'" '+extra+'></label>'
-const area = (label,name,min,max,value='') => '<label>'+label+'<textarea required name="'+name+'" minlength="'+min+'" maxlength="'+max+'">'+esc(value)+'</textarea></label>'
+const input = (label,name,type='text',extra='') => '<label><span class="field-label">'+label+'</span><input required name="'+name+'" type="'+type+'" '+extra+'></label>'
+const area = (label,name,min,max,value='') => '<label><span class="field-label">'+label+'</span><textarea required name="'+name+'" minlength="'+min+'" maxlength="'+max+'">'+esc(value)+'</textarea></label>'
 const form = (action,fields,button) => '<form class="fields" data-action="'+action+'">'+fields+'<button>'+button+icon('arrow')+'</button></form>'
 const section = (title,action='') => '<div class="section-head"><h2>'+title+'</h2>'+action+'</div>'
 const empty = (symbol,title,body='',link='') => '<div class="empty"><span class="empty-icon">'+icon(symbol)+'</span><div><h3>'+title+'</h3>'+(body?'<p>'+body+'</p>':'')+'</div>'+link+'</div>'
@@ -96,6 +141,164 @@ const buttonLink = (href,label,kind='secondary') => '<a class="button '+kind+'" 
 const note = value => '<p class="muted">'+value+'</p>'
 function hidden(name,value){
   return '<input type="hidden" name="'+name+'" value="'+esc(value)+'">'
+}
+function enhanceSelects(root) {
+  if (!root?.querySelectorAll) return () => {}
+  const controller = new AbortController()
+  const signal = controller.signal
+  const widgets = []
+  root.querySelectorAll('select:not([data-select-enhanced])').forEach(native => {
+    const options = [...native.options]
+    if (!options.length) return
+    const parent = native.parentElement
+    const label = native.getAttribute('aria-label') || native.dataset.label || parent.dataset.label || 'Selecionar opção'
+    const wrapper = document.createElement('div')
+    wrapper.className = 'kyze-select'
+    const id = 'kyze-listbox-' + (++selectSequence)
+    const trigger = document.createElement('button')
+    trigger.type = 'button'
+    trigger.className = 'kyze-select__trigger'
+    trigger.setAttribute('role', 'combobox')
+    trigger.setAttribute('aria-haspopup', 'listbox')
+    trigger.setAttribute('aria-expanded', 'false')
+    trigger.setAttribute('aria-controls', id)
+    trigger.setAttribute('aria-label', label)
+    trigger.setAttribute('aria-autocomplete', 'list')
+    trigger.disabled = native.disabled
+    const value = document.createElement('span')
+    value.className = 'kyze-select__value'
+    const arrow = document.createElement('span')
+    arrow.className = 'kyze-select__arrow'
+    arrow.setAttribute('aria-hidden', 'true')
+    arrow.textContent = '⌄'
+    trigger.append(value, arrow)
+    const menu = document.createElement('div')
+    menu.className = 'kyze-select__menu'
+    const search = document.createElement('input')
+    search.type = 'search'
+    search.className = 'kyze-select__search'
+    search.placeholder = 'Buscar opção…'
+    search.setAttribute('aria-label', 'Buscar em ' + label)
+    search.autocomplete = 'off'
+    search.hidden = options.length <= 8
+    const list = document.createElement('div')
+    list.className = 'kyze-select__list'
+    list.id = id
+    list.setAttribute('role', 'listbox')
+    list.setAttribute('aria-label', label)
+    const rows = options.map((option, optionIndex) => {
+      const row = document.createElement('div')
+      row.id = id + '-option-' + optionIndex
+      row.className = 'kyze-select__option'
+      row.dataset.label = option.text.trim()
+      row.setAttribute('role', 'option')
+      row.setAttribute('aria-selected', String(option.selected))
+      row.textContent = option.text
+      row.addEventListener('click', () => choose(optionIndex), {signal})
+      list.append(row)
+      return row
+    })
+    menu.append(search, list)
+    parent.insertBefore(wrapper, native)
+    wrapper.append(trigger, menu, native)
+    native.classList.add('select-native')
+    native.dataset.selectEnhanced = 'true'
+    native.setAttribute('aria-hidden', 'true')
+    native.tabIndex = -1
+    let active = Math.max(0, options.findIndex(option => option.selected))
+    let typeahead = ''
+    let typeaheadTimer
+    function visibleRows() { return rows.filter(row => !row.hidden) }
+    function setActive(index) {
+      const visible = visibleRows()
+      if (!visible.length) { trigger.removeAttribute('aria-activedescendant'); return }
+      active = Math.max(0, Math.min(index, rows.indexOf(visible.at(-1))))
+      while (rows[active]?.hidden && active < rows.length - 1) active++
+      rows.forEach(row => row.classList.remove('is-active'))
+      rows[active]?.classList.add('is-active')
+      trigger.setAttribute('aria-activedescendant', rows[active]?.id || '')
+      rows[active]?.scrollIntoView({block:'nearest'})
+    }
+    function filter(query) {
+      const term = query.trim().toLocaleLowerCase('pt-BR')
+      rows.forEach(row => { row.hidden = !row.dataset.label.toLocaleLowerCase('pt-BR').includes(term) })
+      const selectedIndex = rows.findIndex(row => row.getAttribute('aria-selected') === 'true' && !row.hidden)
+      setActive(selectedIndex >= 0 ? selectedIndex : Math.max(0, rows.findIndex(row => !row.hidden)))
+    }
+    function close() {
+      wrapper.classList.remove('is-open')
+      trigger.setAttribute('aria-expanded', 'false')
+      trigger.removeAttribute('aria-activedescendant')
+    }
+    function open() {
+      if (trigger.disabled) return
+      widgets.forEach(widget => { if (widget.close !== close) widget.close() })
+      wrapper.classList.add('is-open')
+      trigger.setAttribute('aria-expanded', 'true')
+      filter(search.value)
+    }
+    function choose(index) {
+      const option = options[index]
+      if (!option || option.disabled) return
+      native.value = option.value
+      native.dispatchEvent(new Event('change', {bubbles:true}))
+      rows.forEach((row, rowIndex) => row.setAttribute('aria-selected', String(rowIndex === index)))
+      value.textContent = option.text
+      close()
+      trigger.focus()
+    }
+    function move(direction) {
+      const visible = visibleRows()
+      if (!visible.length) return
+      let position = visible.indexOf(rows[active])
+      if (position < 0) position = 0
+      setActive(rows.indexOf(visible[(position + direction + visible.length) % visible.length]))
+    }
+    function onKeydown(event) {
+      if (event.key === 'Escape') {
+        if (wrapper.classList.contains('is-open')) { event.preventDefault(); close(); trigger.focus() }
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        if (!wrapper.classList.contains('is-open')) open()
+        else move(event.key === 'ArrowDown' ? 1 : -1)
+      } else if (event.key === 'Home' || event.key === 'End') {
+        event.preventDefault()
+        if (!wrapper.classList.contains('is-open')) open()
+        const visible = visibleRows()
+        if (visible.length) setActive(rows.indexOf(event.key === 'Home' ? visible[0] : visible.at(-1)))
+      } else if (event.key === 'Enter') {
+        event.preventDefault()
+        if (wrapper.classList.contains('is-open')) choose(active)
+        else open()
+      } else if (event.key === ' ' && event.target !== search) {
+        event.preventDefault()
+        if (wrapper.classList.contains('is-open')) choose(active)
+        else open()
+      } else if (event.target === trigger && event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        typeahead += event.key.toLocaleLowerCase('pt-BR')
+        clearTimeout(typeaheadTimer)
+        typeaheadTimer = setTimeout(() => { typeahead = '' }, 700)
+        const found = options.findIndex((option, index) => !rows[index].hidden && option.text.trim().toLocaleLowerCase('pt-BR').startsWith(typeahead))
+        if (found >= 0) { if (!wrapper.classList.contains('is-open')) open(); setActive(found) }
+      }
+    }
+    trigger.addEventListener('click', () => wrapper.classList.contains('is-open') ? close() : open(), {signal})
+    trigger.addEventListener('keydown', onKeydown, {signal})
+    search.addEventListener('input', () => filter(search.value), {signal})
+    search.addEventListener('keydown', onKeydown, {signal})
+    native.addEventListener('change', () => {
+      const selected = options.findIndex(option => option.value === native.value)
+      value.textContent = options[selected]?.text || ''
+      rows.forEach((row, rowIndex) => row.setAttribute('aria-selected', String(rowIndex === selected)))
+      setActive(selected)
+    }, {signal})
+    value.textContent = options[native.selectedIndex]?.text || options[0].text
+    widgets.push({wrapper, close})
+  })
+  document.addEventListener?.('pointerdown', event => {
+    widgets.forEach(widget => { if (!widget.wrapper.contains(event.target)) widget.close() })
+  }, {signal})
+  return () => controller.abort()
 }
 function servicePage({service:s,reviews,owned}){
   const details='<section class="surface">'+section('Sobre o serviço')+'<p class="body-copy">'+esc(s.description)+'</p><p class="byline">'+esc(s.name)+' · '+esc(s.category)+'</p></section>'
@@ -138,7 +341,7 @@ function orderPage({orders,events,paymentsEnabled,sellerShare}){
       if(!buyer&&['revision_requested','in_progress'].includes(r.status))controls.push(change('deliver','Registrar entrega','Entrega e orientações de acesso'))
       if(buyer&&r.status==='delivered')controls.push(change('complete','Aceitar entrega'),change('revise','Solicitar revisão','O que deve ser ajustado?'))
       if(['revision_requested','in_progress','delivered'].includes(r.status))controls.push(change('dispute','Abrir disputa','Descreva o problema'))
-      if(buyer&&r.status==='completed'&&!r.stars)controls.push(form('rate',key+'<label>Nota<select name="stars">'+[5,4,3,2,1].map(i=>'<option>'+i+'</option>').join('')+'</select></label>'+area('Avaliação','body',3,2000),'Avaliar serviço'))
+      if(buyer&&r.status==='completed'&&!r.stars)controls.push(form('rate',key+'<div class="field-select"><span>Nota</span><select name="stars" aria-label="Nota">'+[5,4,3,2,1].map(i=>'<option>'+i+'</option>').join('')+'</select></div>'+area('Avaliação','body',3,2000),'Avaliar serviço'))
     }
     const history=events.filter(e=>e.request===r.id).map(e=>'<article class="bubble"><strong>'+esc(orderStatus[e.status]||e.status)+'</strong><p>'+esc(e.note)+'</p><small>'+esc(localDate(e.created))+'</small></article>').join('')
     return '<details class="surface item" '+(r.id===selected?'open':'')+'><summary>#'+r.id+' · '+esc(r.title)+' <small>'+esc(orderStatus[r.status])+'</small></summary><p>'+esc(buyer?r.seller_name:r.buyer_name)+' · '+money(r.price)+' · '+r.days+' dia(s)</p>'+section('Escopo contratado')+'<p class="body-copy">'+esc(r.scope)+'</p>'+section('Briefing')+'<p class="body-copy">'+esc(r.brief)+'</p>'+history+controls.join('')+'</details>'
@@ -159,9 +362,9 @@ function catalog(cat,params) {
   const filters={q,category,maxPrice,days,sort}
   const url = updates => esc(routeLink('catalogo',{...filters,...updates}))
   const ordering=[['','Relevância'],['recent','Mais recentes'],['price','Menor preço'],['fast','Menor prazo']]
-  const advanced='<details class="search-settings" '+(maxPrice||days||sort?'open':'')+'><summary>Preço, prazo e ordenação</summary><div class="search-controls"><label>Preço máximo (R$)<input type="number" min="1" max="1000000" name="maxPrice" placeholder="Qualquer valor" value="'+esc(maxPrice)+'"></label><label>Prazo máximo (dias)<input type="number" name="days" min="1" max="365" placeholder="Qualquer prazo" value="'+esc(days)+'"></label><label>Ordenar por<select name="sort">'+ordering.map(([v,l])=>'<option value="'+v+'" '+(v===sort?'selected':'')+'>'+l+'</option>').join('')+'</select></label></div></details>'
+  const advanced='<details class="search-settings" '+(maxPrice||days||sort?'open':'')+'><summary>Preço, prazo e ordenação</summary><div class="search-controls"><label>Preço máximo (R$)<input type="number" min="1" max="1000000" name="maxPrice" placeholder="Qualquer valor" value="'+esc(maxPrice)+'"></label><label>Prazo máximo (dias)<input type="number" name="days" min="1" max="365" placeholder="Qualquer prazo" value="'+esc(days)+'"></label><div class="field-select"><span>Ordenar por</span><select name="sort" aria-label="Ordenar por">'+ordering.map(([v,l])=>'<option value="'+v+'" '+(v===sort?'selected':'')+'>'+l+'</option>').join('')+'</select></div></div></details>'
   const categoryTile = ([value,label,symbol]) => '<a class="category-tile" href="'+url({category:value})+'" '+(category===value?'aria-current="true"':'')+'>'+icon(symbol)+'<span>'+esc(label)+'</span>'+icon('diagonal')+'</a>'
-  const finder = '<form id="catalog-search" class="finder" data-action="search"><label class="query">'+icon('search')+'<input name="q" aria-label="Buscar serviço ou profissional" type="search" maxlength="120" value="'+esc(q)+'" placeholder="Qual serviço você procura?"></label><label class="category-select"><select aria-label="Categoria" name="category"><option value="">Todas as categorias</option>'+options(category,entries)+'</select></label><button>Buscar '+icon('arrow')+'</button>'+advanced+'</form>'
+  const finder = '<form id="catalog-search" class="finder" data-action="search"><label class="query">'+icon('search')+'<input name="q" aria-label="Buscar serviço ou profissional" type="search" maxlength="120" value="'+esc(q)+'" placeholder="Qual serviço você procura?"></label><div class="category-select"><select aria-label="Categoria" name="category"><option value="">Todas as categorias</option>'+options(category,entries)+'</select></div><button>Buscar '+icon('arrow')+'</button>'+advanced+'</form>'
   const filtered=Boolean(q||category||maxPrice||days||sort)
   const resultTitle = filtered?'Resultados da busca':'Serviços disponíveis'
   return (filtered?'<h1 class="results-title">Pesquisar serviços</h1>':'<section class="hero"><div class="hero-content"><p class="hero-eyebrow"><span aria-hidden="true"></span> TALENTO QUE TRANSFORMA IDEIAS</p><h1>Encontre quem<br><em>faz acontecer.</em></h1><p>Encontre profissionais de design, tecnologia e criação para o seu projeto.</p><a class="hero-cta" href="#profissional">Sou profissional '+icon('arrow')+'</a></div><div class="hero-stage" data-motion="off" aria-hidden="true"><div class="hero-stage__object"><span class="hero-orbit hero-orbit--one"></span><span class="hero-orbit hero-orbit--two"></span><div class="hero-glass"><span class="hero-glass__eyebrow">KYZE · CRIATIVIDADE EM MOVIMENTO</span><div class="hero-mark"><img src="/simbolo.png" alt=""></div><span class="hero-glass__caption">Ideias que viram<br><strong>projetos reais.</strong></span></div><span class="hero-float hero-float--top"><i></i> DESIGN · IDENTIDADE</span><span class="hero-float hero-float--bottom"><i></i> CÓDIGO · CRIAÇÃO</span></div></div></section>')+finder+
@@ -181,7 +384,7 @@ function auth(register, target) {
 function editor(s={}) {
   return form('services',(s.id?'<input type="hidden" name="id" value="'+s.id+'">':'')+
     input('Título','title','text','minlength="5" maxlength="100" value="'+esc(s.title)+'"')+
-    area('Descrição','description',20,4000,s.description)+'<label>Categoria<select name="category">'+options(s.category)+'</select></label><div class="two-fields">'+
+    area('Descrição','description',20,4000,s.description)+'<div class="field-select"><span>Categoria</span><select name="category" aria-label="Categoria">'+options(s.category)+'</select></div><div class="two-fields">'+
     input('Preço (R$)','price','number','step=".01" min=".01" max="1000000" value="'+(s.price?s.price/100:'')+'"')+
     input('Prazo (dias)','days','number','min="1" max="365" value="'+esc(s.days)+'"')+'</div>','Salvar rascunho')
 }
@@ -208,8 +411,8 @@ function inbox(threads,active,history) {
   const conversation=active?section(esc(active.title),'<button class="text-button" data-refresh>Atualizar</button>')+note(esc(active.participant))+(locationState().params.has('before')?buttonLink(routeLink('mensagens',{thread:active.id}),'Voltar às recentes'):'')+(history.more?buttonLink(routeLink('mensagens',{thread:active.id,before:history.messages[0].id}),'Mensagens anteriores'):'')+history.messages.map(m=>'<div class="bubble message '+(m.mine?'outgoing':'incoming')+'"><strong>'+(m.mine?'Você':esc(m.name))+'</strong><p>'+esc(m.body)+'</p><small>'+esc(localDate(m.created))+'</small></div>').join('')+form('messages','<input type="hidden" name="thread" value="'+active.id+'">'+area('Sua mensagem','body',1,4000),'Enviar mensagem'):empty('chat','Selecione uma conversa')
   return back+'<h1>Mensagens</h1>'+(threads.length?'<div class="inbox"><aside class="surface">'+section('Conversas')+links+'</aside><section class="surface">'+conversation+'</section></div>':empty('chat','Você ainda não tem conversas.','Abra um serviço no catálogo para falar com o profissional.',buttonLink('#catalogo','Explorar serviços '+icon('arrow'))))
 }
-const privateRoutes = ['painel','profissional','atendimento','mensagens','pedidos','seguranca']
-const titles = {pedidos:'Pedidos',servico:'Serviço',seguranca:'Segurança',recuperar:'Recuperar conta',catalogo:'Explorar',entrar:'Entrar',cadastro:'Criar conta',painel:'Minha conta',profissional:'Área profissional',atendimento:'Atendimento',mensagens:'Mensagens'}
+const privateRoutes = ['painel','profissional','atendimento','mensagens','pedidos','seguranca','favoritos']
+const titles = {pedidos:'Pedidos',servico:'Serviço',seguranca:'Segurança',recuperar:'Recuperar conta',catalogo:'Explorar',entrar:'Entrar',cadastro:'Criar conta',painel:'Minha conta',profissional:'Área profissional',atendimento:'Atendimento',mensagens:'Mensagens',favoritos:'Favoritos'}
 function locationState(){
   const [route,query=''] = location.hash.slice(1).split('?')
   return {route:Object.hasOwn(titles,route)?route:'catalogo', params:new URLSearchParams(query)}
@@ -220,6 +423,7 @@ function destination(route,params) {
   return privateRoutes.includes(params.get('next'))?params.get('next'):'painel'
 }
 async function render() {
+  cleanupControls()
   cleanupMotion()
   cleanupMotion = () => {}
   const current=++version
@@ -243,6 +447,13 @@ async function render() {
     if(cat?.categories)categories=cat.categories
     document.querySelector('#account').textContent=user?'Minha conta':'Entrar'
     document.querySelector('#orders-nav').hidden=!user
+    const favoritesLink=document.querySelector('#favorites-nav')
+    favoritesLink.hidden=!user
+    if(user){
+      const count=account?.favorites?.length||0
+      favoritesLink.setAttribute('aria-label',count?'Favoritos, '+count+' serviços salvos':'Favoritos')
+      favoritesLink.querySelector('.favorite-count').textContent=count>0?String(count):''
+    }
     document.querySelectorAll('[data-nav]').forEach(a=>{
       if(a.dataset.nav===route)a.setAttribute('aria-current','page')
       else a.removeAttribute('aria-current')
@@ -265,6 +476,7 @@ async function render() {
       if(current!==version)return
       content=orderPage(orders)
     }
+    else if(route==='favoritos')content=panel.favorites.length?back+'<h1>Favoritos</h1>'+cards(panel.favorites):back+'<h1>Favoritos</h1>'+empty('heart','Seus serviços favoritos ficam aqui.','Use o coração no catálogo para guardar um serviço.',buttonLink('#catalogo','Explorar serviços '+icon('arrow')))
     else if(route==='profissional') content=professional()
     else if(route==='atendimento') content=support()
     else if(route==='mensagens'){
@@ -282,6 +494,12 @@ async function render() {
     document.title=(privateRoutes.includes(route)&&!user?'Entrar':titles[route])+' · Kyze'
     main.dataset.view=route
     main.innerHTML=content
+    cleanupControls=enhanceSelects(main)
+    if(main.classList){
+      main.classList.remove('page-enter')
+      void main.offsetWidth
+      main.classList.add('page-enter')
+    }
     const heroStage=main.querySelector?.('.hero-stage')
     if(heroStage){
       const {mountHeroScene}=await import('./motion.js')
@@ -348,4 +566,3 @@ window.addEventListener('hashchange',async()=>{
   window.scrollTo(0,0)
 })
 render()
-

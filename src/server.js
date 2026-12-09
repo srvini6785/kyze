@@ -16,6 +16,7 @@ const assets = new Map([
   ['/theme.js', ['../web/theme.js','text/javascript; charset=utf-8']],
   ['/motion.js', ['../web/motion.js','text/javascript; charset=utf-8']],
   ['/style.css',['../web/style.css','text/css; charset=utf-8']],
+  ['/favicon.png', ['../web/favicon.png','image/png']],
   ['/logo.png',['../logo.png','image/png']], ['/simbolo.png',['../simbolo.png','image/png']]
 ])
 
