@@ -3,6 +3,7 @@ function reject(status,message) {
 }
 
 export function transaction(db,work) {
+  if (db.transactionSync) return db.transactionSync(work)
   db.exec('BEGIN IMMEDIATE')
   try {
     const result=work()
