@@ -49,3 +49,9 @@
 - Erros do navegador são traduzidos e orientam Chrome com Google Password Manager ou Windows Hello.
 - Google Authenticator com código TOTP não está implementado neste fluxo.
 - Validação desta correção: 6 testes aprovados, npm audit sem vulnerabilidades e Wrangler dry-run aprovado.
+
+## Publicação da correção de passkey
+- Commit c5b3917 enviado ao branch codex/refine-kyze-experience.
+- Cloudflare Worker publicado: versão ca850f1a-76aa-48e2-8f42-e531eb65f9bd.
+- Verificação ao vivo: /healthz 200; /team.js contém fluxo platform; /api/team/access sem sessão 401.
+- A tela atualizada pede Windows Hello ou Google Password Manager no Chrome; Authenticator TOTP segue não suportado.

@@ -38,3 +38,7 @@
 - Mensagens nativas de timeout/cancelamento agora são explicadas em português; a página informa que o cadastro não foi ativado.
 - Chrome com Google Password Manager é documentado como opção; código TOTP do Google Authenticator continua fora do fluxo.
 - Suíte 6/6, npm audit 0 vulnerabilidades e Wrangler dry-run aprovados.
+
+## Publicação do ajuste de passkey
+- Commit c5b3917 publicado no branch de trabalho; Worker versão ca850f1a-76aa-48e2-8f42-e531eb65f9bd.
+- Verificação remota confirmou endpoint de saúde 200, asset web/team.js atualizado e proteção de sessão ativa.
