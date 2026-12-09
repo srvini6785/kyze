@@ -2,6 +2,7 @@ import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { Buffer } from 'node:buffer'
 import { categories } from './schema.js'
+import { searchCatalog } from './catalog.js'
 import { listRequests, createRequest, changeRequest, rateRequest, transaction } from './requests.js'
 import { paymentsEnabled, authenticateWebhook, checkout, refresh, webhook } from './asaas.js'
 
@@ -24,7 +25,15 @@ export async function handleApi(request, db, origin, client) {
   const path = url.pathname
   const method = request.method
   const securityFlag = origin.startsWith('https://') ? '; Secure' : ''
-  const headers = new Headers({'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff'})
+  const headers = new Headers({
+    'Cache-Control':'no-store',
+    'X-Content-Type-Options':'nosniff',
+    'X-Frame-Options':'DENY',
+    'Referrer-Policy':'strict-origin-when-cross-origin',
+    'Permissions-Policy':'camera=(), microphone=(), geolocation=()',
+    'Content-Security-Policy':"default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'"
+  })
+  if(origin.startsWith('https://'))headers.set('Strict-Transport-Security','max-age=31536000')
   const json = (data, status=200) => Response.json(data, {status, headers})
   try {
     if(method==='GET' && path==='/healthz'){db.prepare('SELECT 1').get();return json({ok:true})}
@@ -36,6 +45,7 @@ export async function handleApi(request, db, origin, client) {
     if (method==='POST') {
       if(path==='/api/asaas/webhook')authenticateWebhook(request.headers.get('asaas-access-token'))
       if (request.headers.has('origin') && request.headers.get('origin') !== origin) fail(403,'Origem inválida.')
+      if (path!=='/api/asaas/webhook' && request.headers.get('sec-fetch-site')==='cross-site') fail(403,'Origem inválida.')
       if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') fail(415,'Envie JSON.')
       let size=0; const chunks=[]
       for await (const chunk of request.body || []) { size+=chunk.length; if(size>(path==='/api/asaas/webhook'?262144:32768)) fail(413,'Conteúdo muito grande.'); chunks.push(chunk) }
@@ -43,18 +53,16 @@ export async function handleApi(request, db, origin, client) {
       if (!data || typeof data!=='object' || Array.isArray(data)) fail(400,'Dados inválidos.')
     }
     if(method==='POST' && path==='/api/asaas/webhook')return json(await webhook(db,data))
+    if(method==='GET' && path==='/api/categories')return json({categories})
     if(method==='GET' && path==='/api/service'){
       const service=db.prepare(catalog+' AND s.id=?').get(integer(Number(url.searchParams.get('id')),2147483647))
       if(!service)fail(404,'Serviço indisponível.')
       const reviews=db.prepare("SELECT a.stars,a.body FROM ratings a JOIN requests r ON r.id=a.request WHERE r.service=? AND r.status='completed' AND r.payment='paid' ORDER BY a.created DESC LIMIT 50").all(service.id)
-      return json({service,reviews})
+      const owned=Boolean(user && db.prepare('SELECT 1 FROM services WHERE id=? AND user_id=?').get(service.id,user.id))
+      return json({service,reviews,owned})
     }
     if (method==='GET' && path==='/api/catalog') {
-      const q=(url.searchParams.get('q')||'').slice(0,120)
-      const cat=url.searchParams.get('category')||''
-      const page=Math.max(1,Math.min(100000,parseInt(url.searchParams.get('page'),10)||1))
-      const rows=db.prepare(catalog+" AND (instr(lower(s.title || ' ' || u.name),lower(?))>0) AND (?='' OR s.category=?) ORDER BY s.id DESC LIMIT 25 OFFSET ?").all(q,cat,cat,(page-1)*24)
-      return json({categories,services:rows.slice(0,24),more:rows.length>24,page})
+      return json({categories,...searchCatalog(db,url.searchParams)})
     }
     if (method==='POST' && ['/api/auth/register','/api/auth/login','/api/auth/recover'].includes(path)) {
       const key=digest(path+client)
@@ -88,6 +96,7 @@ export async function handleApi(request, db, origin, client) {
         const [salt,hash]=(account?.password || 'unused.'+'0'.repeat(128)).split('.')
         const actual=await derive(password,salt,64)
         if(!timingSafeEqual(actual,Buffer.from(hash,'hex')) || !account) fail(401,'E-mail ou senha incorretos.')
+        if(!db.prepare('SELECT 1 FROM users WHERE id=? AND password=?').get(account.id,account.password))fail(401,'A senha mudou. Entre novamente.')
       }
       const raw=randomBytes(32).toString('hex')
       db.prepare('DELETE FROM sessions WHERE expires<=? OR token=?').run(now,token)
@@ -98,10 +107,41 @@ export async function handleApi(request, db, origin, client) {
     if(method==='GET' && path==='/api/me') return json({user:user||null})
     if(!user) fail(401,'Entre na sua conta.')
     const id=user.id
-    if(method==='POST' && path==='/api/recovery-code'){
+    if(method==='GET' && path==='/api/favorite-ids'){
+      return json({favorites:db.prepare('SELECT service_id AS id FROM favorites WHERE user_id=?').all(id)})
+    }
+    if(method==='POST' && path==='/api/logout-others'){
+      const removed=db.prepare('DELETE FROM sessions WHERE user_id=? AND token<>? AND expires>?').run(id,token,now).changes
+      return json({removed})
+    }
+    if(method==='GET' && path==='/api/session-count'){
+      return json({others:db.prepare('SELECT count(*) AS n FROM sessions WHERE user_id=? AND token<>? AND expires>?').get(id,token,now).n})
+    }
+    if(method==='POST' && ['/api/recovery-code','/api/change-password'].includes(path)){
+      const key=digest('recovery-code/'+id)
+      const attempts=db.prepare('INSERT INTO limits VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET count=CASE WHEN expires<=? THEN 1 ELSE count+1 END, expires=CASE WHEN expires<=? THEN excluded.expires ELSE expires END RETURNING count').get(key,now+600000,now,now)
+      if(attempts.count>8)fail(429,'Aguarde dez minutos antes de tentar novamente.')
       const account=db.prepare('SELECT password FROM users WHERE id=?').get(id)
       const [salt,hash]=account.password.split('.')
       if(typeof data.password!=='string'||data.password.length>128||!timingSafeEqual(await derive(data.password,salt,64),Buffer.from(hash,'hex')))fail(403,'Senha incorreta.')
+      let replacement
+      if(path==='/api/change-password'){
+        if(typeof data.newPassword!=='string'||data.newPassword.length<12||data.newPassword.length>128||data.newPassword===data.password)fail(400,'Escolha uma nova senha diferente da atual, com 12 a 128 caracteres.')
+        const salt=randomBytes(16).toString('hex')
+        replacement=salt+'.'+(await derive(data.newPassword,salt,64)).toString('hex')
+      }
+      if(!db.prepare('SELECT 1 FROM sessions JOIN users ON users.id=user_id WHERE token=? AND expires>? AND password=?').get(token,Date.now(),account.password))fail(401,'Entre novamente.')
+      if(replacement){
+        const raw=randomBytes(32).toString('hex')
+        transaction(db,()=>{
+          db.prepare('UPDATE users SET password=? WHERE id=?').run(replacement,id)
+          db.prepare('DELETE FROM recovery WHERE user_id=?').run(id)
+          db.prepare('DELETE FROM sessions WHERE user_id=?').run(id)
+          db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(digest(raw),id,Date.now()+86400000)
+        })
+        headers.set('Set-Cookie','kyze='+raw+'; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400'+securityFlag)
+        return json({ok:true})
+      }
       const code=randomBytes(28).toString('hex')
       db.prepare('INSERT OR REPLACE INTO recovery VALUES(?,?)').run(id,digest(code))
       return json({code})
@@ -118,9 +158,22 @@ export async function handleApi(request, db, origin, client) {
     if(method==='POST' && path==='/api/checkout')return json(await checkout(db,id,integer(data.id,2147483647)))
     if(method==='POST' && path==='/api/payment-refresh')return json(await refresh(db,id,integer(data.id,2147483647)))
     if(method==='GET' && path==='/api/conversations') return json(db.prepare(`
-      SELECT c.id,s.title,u.name AS participant FROM conversations c
+      SELECT c.id,s.title,u.name AS participant,substr(last.body,1,90) AS preview,last.created AS updated,
+        (SELECT COUNT(*) FROM messages m WHERE m.conversation=c.id AND m.sender<>? AND m.id>coalesce(seen.last_seen,0)) AS unread
+      FROM conversations c
       JOIN services s ON s.id=c.service_id JOIN users u ON u.id=CASE WHEN c.buyer=? THEN c.seller ELSE c.buyer END
-      WHERE c.buyer=? OR c.seller=? ORDER BY c.id DESC`).all(id,id,id))
+      LEFT JOIN conversation_reads seen ON seen.conversation=c.id AND seen.reader=?
+      LEFT JOIN messages last ON last.id=(SELECT max(m.id) FROM messages m WHERE m.conversation=c.id)
+      WHERE c.buyer=? OR c.seller=? ORDER BY last.id DESC,c.id DESC`).all(id,id,id,id,id))
+    if(method==='POST' && path==='/api/messages/read'){
+      const thread=integer(data.thread,2147483647),last=integer(data.last,Number.MAX_SAFE_INTEGER)
+      const result=db.prepare(`INSERT INTO conversation_reads(conversation,reader,last_seen)
+        SELECT c.id,?,m.id FROM conversations c JOIN messages m ON m.conversation=c.id
+        WHERE c.id=? AND m.id=? AND (c.buyer=? OR c.seller=?)
+        ON CONFLICT(conversation,reader) DO UPDATE SET last_seen=max(last_seen,excluded.last_seen)`).run(id,thread,last,id,id)
+      if(!result.changes)fail(404,'Mensagem indisponível.')
+      return json({ok:true})
+    }
     if(method==='POST' && path==='/api/conversations'){
       const service=integer(data.service,2147483647)
       const seller=db.prepare("SELECT s.user_id FROM services s JOIN professionals p ON p.user_id=s.user_id WHERE s.id=? AND s.status='published' AND p.status='approved'").get(service)
@@ -134,7 +187,7 @@ export async function handleApi(request, db, origin, client) {
       if(!db.prepare('SELECT 1 FROM conversations WHERE id=? AND (buyer=? OR seller=?)').get(thread,id,id)) fail(404,'Conversa indisponível.')
       if(method==='GET'){
         const before=Number(url.searchParams.get('before')||Number.MAX_SAFE_INTEGER)
-        const messages=db.prepare('SELECT m.id,u.name,m.body,m.created FROM messages m JOIN users u ON u.id=m.sender WHERE conversation=? AND m.id<? ORDER BY m.id DESC LIMIT 51').all(thread,integer(before,Number.MAX_SAFE_INTEGER))
+          const messages=db.prepare('SELECT m.id,u.name,m.body,m.created,m.sender=? AS mine FROM messages m JOIN users u ON u.id=m.sender WHERE conversation=? AND m.id<? ORDER BY m.id DESC LIMIT 51').all(id,thread,integer(before,Number.MAX_SAFE_INTEGER))
         return json({more:messages.length>50,messages:messages.slice(0,50).reverse()})
       }
       db.prepare('INSERT INTO messages(conversation,sender,body) VALUES(?,?,?)').run(thread,id,field(data,'body',1,4000))
@@ -145,13 +198,25 @@ export async function handleApi(request, db, origin, client) {
       headers.set('Set-Cookie','kyze=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0'+securityFlag)
       return json({ok:true})
     }
-    if(method==='GET' && path==='/api/panel') return json({
-      profile:db.prepare('SELECT bio,status FROM professionals WHERE user_id=?').get(id)||null,
-      services:db.prepare('SELECT s.*,v.submitted FROM services s LEFT JOIN service_reviews v ON v.service_id=s.id WHERE s.user_id=? ORDER BY s.id DESC').all(id),
-      favorites:db.prepare(catalog+' AND s.id IN (SELECT service_id FROM favorites WHERE user_id=?)').all(id),
-      tickets:db.prepare('SELECT id,subject,status FROM tickets WHERE user_id=? ORDER BY id DESC').all(id),
-      replies:db.prepare('SELECT r.*,s.reply AS staff FROM replies r JOIN tickets t ON t.id=r.ticket_id LEFT JOIN staff_replies s ON s.reply=r.id WHERE t.user_id=? ORDER BY r.id').all(id)
-    })
+    if(method==='GET' && path==='/api/panel'){
+      const view=url.searchParams.get('view')||'all'
+      if(!['all','painel','profissional','atendimento'].includes(view))fail(400,'Área inválida.')
+      const panel={}
+      if(view==='all'||view==='painel'||view==='profissional'){
+        panel.profile=db.prepare('SELECT bio,status FROM professionals WHERE user_id=?').get(id)||null
+      }
+      if(view==='all'||view==='profissional'){
+        panel.services=db.prepare('SELECT s.*,v.submitted FROM services s LEFT JOIN service_reviews v ON v.service_id=s.id WHERE s.user_id=? ORDER BY s.id DESC').all(id)
+      }
+      if(view==='all'||view==='painel'){
+        panel.favorites=db.prepare(catalog+' AND s.id IN (SELECT service_id FROM favorites WHERE user_id=?)').all(id)
+      }
+      if(view==='all'||view==='atendimento'){
+        panel.tickets=db.prepare('SELECT id,subject,status FROM tickets WHERE user_id=? ORDER BY id DESC').all(id)
+        panel.replies=db.prepare('SELECT r.*,s.reply AS staff FROM replies r JOIN tickets t ON t.id=r.ticket_id LEFT JOIN staff_replies s ON s.reply=r.id WHERE t.user_id=? ORDER BY r.id').all(id)
+      }
+      return json(panel)
+    }
     if(method==='POST' && path==='/api/professional') {
       const bio=field(data,'bio',20,2000)
       db.prepare('INSERT INTO professionals(user_id,bio) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET bio=excluded.bio').run(id,bio)
