@@ -43,3 +43,9 @@
 - Worker publicado: https://kyze.mcviniciussto.workers.dev (versão 125c2569-9bc7-4af1-a70f-fdd990033c4f).
 - Verificação ao vivo: /healthz 200; /api/me sem sessão retorna usuário nulo; catálogo responde 21 categorias; /team.js 200; /api/team/access sem sessão 401.
 - Nenhum segredo foi definido pelo agente. Configure KYZE_OWNER_BOOTSTRAP_TOKEN conforme README para escolher o Owner e abrir o bootstrap de uso único.
+
+## Ajuste de configuração no Windows
+- Cadastro de passkey agora pede autenticador integrado ao dispositivo; a modal de chave USB não deve ser oferecida como padrão.
+- Erros do navegador são traduzidos e orientam Chrome com Google Password Manager ou Windows Hello.
+- Google Authenticator com código TOTP não está implementado neste fluxo.
+- Validação desta correção: 6 testes aprovados, npm audit sem vulnerabilidades e Wrangler dry-run aprovado.

@@ -28,22 +28,27 @@ function credentialJson(credential){
   return base
 }
 function supportsPasskeys(){return Boolean(globalThis.navigator?.credentials&&globalThis.PublicKeyCredential)}
+function passkeyError(error){
+  if(error?.name==='NotAllowedError')return Error('A configuração da passkey foi cancelada ou expirou. Nenhum acesso foi ativado. Tente novamente no Google Chrome com Windows Hello ou Google Password Manager.')
+  if(error?.name==='NotSupportedError')return Error('Este navegador não oferece uma passkey integrada. Use Google Chrome com Google Password Manager ou Windows Hello.')
+  return Error('Não foi possível iniciar a passkey integrada. Use Google Chrome com Google Password Manager ou Windows Hello e tente novamente.')
+}
 export async function authenticateTeam(api){
-  if(!supportsPasskeys())throw Error('Este navegador não oferece passkeys. Use um navegador atualizado com biometria ou chave de segurança.')
+  if(!supportsPasskeys())throw Error('Este navegador não oferece passkeys. Use Google Chrome com Windows Hello ou Google Password Manager.')
   const options=await api('team/auth/options',{})
-  const credential=await navigator.credentials.get({publicKey:webAuthnOptions(options)})
+  let credential
+  try{credential=await navigator.credentials.get({publicKey:webAuthnOptions(options)})}catch(error){throw passkeyError(error)}
   return api('team/auth/verify',{credential:credentialJson(credential)})
 }
 export async function enrollTeam(api,data){
-  if(!supportsPasskeys())throw Error('Este navegador não oferece passkeys. Use um navegador atualizado com biometria ou chave de segurança.')
+  if(!supportsPasskeys())throw Error('Este navegador não oferece passkeys. Use Google Chrome com Windows Hello ou Google Password Manager.')
   const inviteToken=String(data.inviteToken||'').trim()
   const bootstrapToken=String(data.bootstrapToken||'').trim()
   const options=await api('team/enroll/options',{inviteToken,bootstrapToken})
-  const credential=await navigator.credentials.create({publicKey:webAuthnOptions(options)})
+  let credential
+  try{credential=await navigator.credentials.create({publicKey:webAuthnOptions(options)})}catch(error){throw passkeyError(error)}
   return api('team/enroll/verify',{credential:credentialJson(credential),inviteToken,bootstrapToken})
-}
-
-function statCard(label,value,icon){return '<article class="surface"><span class="context">'+icon+' '+label+'</span><p class="team-stat">'+value+'</p></article>'}
+}function statCard(label,value,icon){return '<article class="surface"><span class="context">'+icon+' '+label+'</span><p class="team-stat">'+value+'</p></article>'}
 function textField(label,name,type='text',extra=''){return '<label><span class="field-label">'+label+'</span><input required name="'+name+'" type="'+type+'" '+extra+'></label>'}
 function textArea(label,name,min,max){return '<label><span class="field-label">'+label+'</span><textarea required name="'+name+'" minlength="'+min+'" maxlength="'+max+'"></textarea></label>'}
 function teamForm(action,fields,label,icon){return '<form class="fields" data-action="'+action+'">'+fields+'<button type="submit">'+label+icon+'</button></form>'}
@@ -52,10 +57,10 @@ function renderInvitation(access,params,helpers){
   const invite=params.get('convite')||''
   if(access.staff)return back+'<h1>Área da equipe</h1><section class="surface"><p>Esta conta já possui um acesso da equipe. Entre com a passkey cadastrada.</p><button type="button" class="button" data-team-auth>Continuar com passkey '+icon('arrow')+'</button></section>'
   if(invite){
-    return back+'<h1>Aceitar convite da equipe</h1><section class="surface">'+form('team/enroll',hidden('inviteToken',invite)+'<p class="muted">O convite está vinculado à conta Kyze conectada. Cadastre uma passkey com verificação do dispositivo para concluir a ativação.</p>','Ativar passkey '+icon('arrow'))+'</section>'
+    return back+'<h1>Aceitar convite da equipe</h1><section class="surface">'+form('team/enroll',hidden('inviteToken',invite)+'<p class="muted">O convite está vinculado à conta Kyze conectada. Cadastre uma passkey integrada ao aparelho, como Windows Hello ou Google Password Manager no Chrome.</p>','Ativar passkey '+icon('arrow'))+'</section>'
   }
   if(access.bootstrapAvailable){
-    return back+'<h1>Configurar Owner</h1><section class="surface"><p class="muted">A configuração inicial exige o token temporário do ambiente seguro e uma passkey com verificação do dispositivo.</p>'+form('team/enroll',input('Token de configuração','bootstrapToken','password','autocomplete="off" minlength="32" maxlength="256"'),'Configurar acesso '+icon('arrow'))+'</section>'
+    return back+'<h1>Configurar Owner</h1><section class="surface"><p class="muted">A configuração inicial exige o token temporário e uma passkey integrada ao aparelho, como Windows Hello ou Google Password Manager no Chrome. Não é necessária uma chave USB.</p>'+form('team/enroll',input('Token de configuração','bootstrapToken','password','autocomplete="off" minlength="32" maxlength="256"'),'Configurar acesso '+icon('arrow'))+'</section>'
   }
   return back+'<h1>Área da equipe</h1>'+empty('support','Acesso restrito','Esta conta não possui um convite ativo para a equipe.',buttonLink('#painel','Voltar à minha conta'))
 }

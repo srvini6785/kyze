@@ -151,6 +151,7 @@ test('painéis de equipe aplicam RBAC, vínculo de conta, convites e exclusivida
   assert.equal(options.status,200)
   const challenge=await options.json()
   assert.ok(challenge.challenge)
+  assert.equal(challenge.authenticatorSelection.authenticatorAttachment,'platform')
   assert.equal((await post('/api/team/enroll/options',{inviteToken},admin)).status,403)
   assert.equal((await post('/api/team/revoke',{userId:moderator.id,reason:'Acesso encerrado pelo Owner'},admin)).status,200)
   const revoked=await (await call('/api/team/access',{headers:{Cookie:moderator.cookie}})).json()

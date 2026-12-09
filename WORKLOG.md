@@ -32,3 +32,9 @@
 - Wrangler publicou a versão 125c2569-9bc7-4af1-a70f-fdd990033c4f em https://kyze.mcviniciussto.workers.dev.
 - Checagem ao vivo: health 200, catálogo com 21 categorias, módulo /team.js 200 e equipe sem sessão 401.
 - Segredo de bootstrap ausente na conta; o painel privilegiado segue fechado até o titular provisioná-lo.
+
+## 2026-12-09 — ajuste da passkey integrada
+- Fixado authenticatorAttachment=platform para orientar o navegador a usar Windows Hello ou um gerenciador de passkeys no aparelho.
+- Mensagens nativas de timeout/cancelamento agora são explicadas em português; a página informa que o cadastro não foi ativado.
+- Chrome com Google Password Manager é documentado como opção; código TOTP do Google Authenticator continua fora do fluxo.
+- Suíte 6/6, npm audit 0 vulnerabilidades e Wrangler dry-run aprovados.

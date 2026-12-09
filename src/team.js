@@ -126,7 +126,7 @@ export async function handleTeamApi({request,method,path,data,db,user,authToken,
     const options=await generateRegistrationOptions({
       rpName:'Kyze',rpID,userID:Buffer.from(userHandle,'base64url'),userName:user.email,userDisplayName:user.name,
       attestationType:'none',
-      authenticatorSelection:{residentKey:'required',userVerification:'required'}
+      authenticatorSelection:{residentKey:'required',userVerification:'required',authenticatorAttachment:'platform'}
     })
     db.prepare('DELETE FROM team_challenges WHERE user_id=? AND purpose IN (\'bootstrap\',\'invite\')').run(user.id)
     db.prepare('INSERT INTO team_challenges(user_id,purpose,challenge,user_handle,invite_hash,auth_token,expires) VALUES(?,?,?,?,?,?,?)').run(user.id,purpose,options.challenge,userHandle,invite?.token_hash||null,authToken,now+challengeTtl)
