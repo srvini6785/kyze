@@ -51,3 +51,4 @@
 ## 2026-12-09 — organização do painel da equipe
 - Tela longa agrupada em menu lateral e páginas focadas para visão geral, moderação, atendimento, catálogo, equipe e auditoria.
 - A navegação respeita as permissões existentes e mantém ações e estados de formulários.
+- Cloudflare publicou a navegação reorganizada na versão fc62da00-a62a-4593-9912-83ef0a36df25; health e os módulos atualizados verificados ao vivo.
