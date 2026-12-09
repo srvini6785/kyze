@@ -36,4 +36,10 @@
 - npm test: 6 testes aprovados.
 - npm audit: 0 vulnerabilidades.
 - Wrangler deploy --dry-run: aprovado; 10 assets lidos, upload 981.73 KiB (167.91 KiB gzip).
-- A publicação de produção ainda depende do commit/push e do segredo de bootstrap definido pelo titular.
+- Publicação de produção concluída no Cloudflare. O segredo KYZE_OWNER_BOOTSTRAP_TOKEN está ausente; o primeiro acesso privilegiado permanece fechado até o titular defini-lo.
+
+## Publicação G2
+- Commit de implementação: 256ebad, enviado para codex/refine-kyze-experience.
+- Worker publicado: https://kyze.mcviniciussto.workers.dev (versão 125c2569-9bc7-4af1-a70f-fdd990033c4f).
+- Verificação ao vivo: /healthz 200; /api/me sem sessão retorna usuário nulo; catálogo responde 21 categorias; /team.js 200; /api/team/access sem sessão 401.
+- Nenhum segredo foi definido pelo agente. Configure KYZE_OWNER_BOOTSTRAP_TOKEN conforme README para escolher o Owner e abrir o bootstrap de uso único.

@@ -26,3 +26,9 @@
 - Administração de categorias passou a refletir no catálogo público; ações de revisão/suspensão de perfis e anúncios ficam auditadas.
 - Financeiro real continua desabilitado; convites são entregues fora da plataforma enquanto não houver provedor de e-mail.
 - Testes de RBAC, vínculo de sessão à conta, vínculo do convite e concorrência de claims: aprovados (4/4 na suíte).
+
+## Publicação G2
+- Commit 256ebad enviado ao branch remoto codex/refine-kyze-experience.
+- Wrangler publicou a versão 125c2569-9bc7-4af1-a70f-fdd990033c4f em https://kyze.mcviniciussto.workers.dev.
+- Checagem ao vivo: health 200, catálogo com 21 categorias, módulo /team.js 200 e equipe sem sessão 401.
+- Segredo de bootstrap ausente na conta; o painel privilegiado segue fechado até o titular provisioná-lo.
