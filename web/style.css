@@ -20,7 +20,7 @@
 :root[data-theme="dark"] {color-scheme:dark}
 body {margin:0;min-height:100vh;display:flex;flex-direction:column}
 main {flex:1;min-height:55vh;padding-block:38px 72px}
-main:focus {outline:3px solid var(--accent);outline-offset:5px;border-radius:8px}
+main:focus,main:focus-visible {outline:none}
 .wrap {width:min(1248px,calc(100% - clamp(40px,10vw,144px)));margin-inline:auto}
 h1,h2,h3,p {margin:0}
 h1,h2,h3 {line-height:1.12;overflow-wrap:anywhere}
@@ -42,7 +42,7 @@ a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible,
 .header-inner,.head-actions,.nav,.foot-inner {display:flex;align-items:center}
 .header-inner {min-height:78px;gap:clamp(18px,4vw,62px)}
 .brand {display:block;overflow:hidden;width:111px;height:37px;position:relative;flex:none}
-.brand img {width:145px;height:auto;position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);filter:brightness(0)}
+.brand img {width:144px;height:auto;position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);filter:brightness(0)}
 @media(prefers-color-scheme:dark){:root:not([data-theme="light"]) .brand img{filter:brightness(0) invert(1)}}
 :root[data-theme="dark"] .brand img {filter:brightness(0) invert(1)}
 .nav {gap:clamp(14px,2.25vw,36px);align-self:stretch}
@@ -125,7 +125,7 @@ summary {cursor:pointer;font-weight:600;overflow-wrap:anywhere}summary small {fo
 #notice:not(:empty) {position:fixed;z-index:4;max-width:calc(100vw - 32px);bottom:18px;left:50%;transform:translateX(-50%);padding:12px 20px;background:var(--ink);color:var(--inverse);border:1px solid var(--inverse);border-radius:7px}
 footer {background:var(--surface);border-top:1px solid var(--line)}
 .foot-inner {min-height:76px;gap:20px;font-size:.85rem}
-.foot-inner .brand {width:71px;height:28px}.foot-inner img {width:93px}.foot-inner>a:last-child {margin-left:auto}
+.foot-inner .brand {width:71px;height:28px}.foot-inner img {width:92px}.foot-inner>a:last-child {margin-left:auto}
 @media(max-width:850px){
   .header-inner {gap:20px}.head-actions{gap:10px}.category-grid{gap:7px}.category-tile{padding:14px 10px}
   .empty .button{margin-left:0}.category-tile span{font-size:.85rem}.theme-control select{max-width:75px}
@@ -550,4 +550,14 @@ button.kyze-select__trigger:not(.secondary):not(.icon-button):not(.text-button):
 }
 @media(prefers-color-scheme:dark) {
   :root[data-theme="system"] .kyze-select__option[aria-selected="true"] {color:#a9c8ff}
+}
+/* Small-screen refinements: keep the wordmark and category cards inside the viewport. */
+@media(max-width:400px) {
+  .brand img {width:90px}
+  .hero-stage {left:72%;right:0;top:31%;inset-block-end:0;opacity:.22}
+  .hero-stage__object {width:min(100%,120px)}
+  .hero-glass {width:84px;height:112px}
+  .hero-mark,.hero-mark img {width:50px;height:50px}
+  .category-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));overflow:visible;scroll-snap-type:none;padding:0}
+  .category-tile {flex:initial;min-width:0;width:auto;min-height:108px;padding:15px 12px;scroll-snap-align:none}
 }
