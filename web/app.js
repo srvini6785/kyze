@@ -592,7 +592,20 @@ main.addEventListener('click',async event=>{
   const button=event.target.closest('button')
   if(!button)return
   try{
-    if(button.hasAttribute('data-categories')){
+    if(button.hasAttribute('data-team-view')){
+      const view=button.dataset.teamView
+      const target=main.querySelector('[data-team-section="'+view+'"]')
+      if(!target)return
+      teamUiState.view=view
+      main.querySelectorAll('[data-team-section]').forEach(section=>{section.hidden=section!==target})
+      main.querySelectorAll('[data-team-view]').forEach(item=>{
+        const active=item.dataset.teamView===view&&item.classList.contains('team-nav__link')
+        item.classList.toggle('is-active',active)
+        if(active)item.setAttribute('aria-current','page')
+        else item.removeAttribute('aria-current')
+      })
+      target.querySelector('h2')?.focus({preventScroll:true})
+    }else if(button.hasAttribute('data-categories')){
       const all=document.querySelector('#all-categories')
       all.hidden=!all.hidden
       button.setAttribute('aria-expanded',String(!all.hidden))

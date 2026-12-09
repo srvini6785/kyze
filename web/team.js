@@ -104,18 +104,53 @@ function renderAudit(rows,helpers){
   const {esc,localDate}=helpers
   return rows.slice(0,20).map(row=>'<article class="item"><strong>'+esc(row.action)+'</strong><small> · '+esc(row.actorName)+' · '+esc(localDate(row.created))+'</small><p>'+esc(row.reason)+' · '+esc(row.resource)+'</p></article>').join('')||'<p class="muted">A trilha de auditoria ainda está vazia.</p>'
 }
-function dashboard(access,overview,queue,extras,helpers){
-  const {back,section,icon,esc}=helpers
+function dashboard(access,overview,queue,extras,helpers,state){
+  const {back,icon,esc}=helpers
   const role=overview.role
   const permissions=overview.permissions||[]
   const counts=overview.counts||{users:0,professionals:0,pendingProfiles:0,publishedServices:0,pendingServices:0,openTickets:0,disputes:0}
-  const stats=[['Contas',counts.users,icon('support')],['Profissionais ativos',counts.professionals,icon('bag')],['Perfis pendentes',counts.pendingProfiles,icon('clock')],['Anúncios publicados',counts.publishedServices,icon('grid')],['Anúncios em análise',counts.pendingServices,icon('clock')],['Chamados abertos',counts.openTickets,icon('support')],['Pedidos em disputa',counts.disputes,icon('support')]]
-  const overviewHtml=permissions.includes('admin.overview')?'<div class="dashboard-grid">'+stats.map(([label,value,symbol])=>'<article class="surface"><span class="context">'+symbol+' '+label+'</span><p class="team-stat">'+value+'</p></article>').join('')+'</div>':''
-  const moderation=permissions.includes('moderation.queue')?'<section class="surface">'+section('Fila de moderação')+'<h3>Perfis profissionais</h3>'+renderProfiles(queue.profiles,permissions,helpers)+'<h3>Anúncios</h3>'+renderServices(queue.services,permissions,helpers)+'<h3>Atendimento</h3>'+renderTickets(queue.tickets,extras.ticket,access,permissions,helpers)+'<h3>Pedidos em disputa</h3>'+renderDisputes(queue.disputes,permissions,helpers)+'</section>':''
-  const admin=permissions.includes('admin.categories.manage')?'<section class="surface">'+section('Categorias do catálogo')+renderCategories(extras.categories,helpers)+'</section>':''
-  const team=permissions.includes('team.manage')||permissions.includes('team.invite.moderator')?'<section class="surface">'+section('Acessos da equipe')+renderMembers(extras.members,extras.searchResults,extras.lastInvite,role,helpers)+'</section>':''
-  const audit=permissions.includes('team.audit.read')?'<section class="surface">'+section('Trilha de auditoria')+renderAudit(extras.audit,helpers)+'</section>':''
-  return back+'<div class="page-head"><div><p class="context">Kyze · Operação</p><h1>Painel '+esc(roleLabels[role]||'da equipe')+'</h1></div>'+helpers.form('team/logout','', 'Sair da equipe '+icon('back'))+'</div>'+overviewHtml+'<div class="workspace">'+moderation+admin+team+audit+'</div>'
+  const views=[]
+  const addView=(id,label,group,symbol,count=null)=>views.push({id,label,group,symbol,count})
+  if(permissions.includes('admin.overview'))addView('overview','Visão geral','Painel','grid')
+  if(permissions.includes('moderation.profiles.approve')||permissions.includes('moderation.profiles.suspend'))addView('profiles','Perfis profissionais','Moderação','support',queue.profiles?.length||0)
+  if(permissions.includes('moderation.services.review'))addView('services','Anúncios','Moderação','bag',queue.services?.length||0)
+  if(permissions.includes('moderation.tickets.read'))addView('tickets','Atendimento','Moderação','chat',queue.tickets?.length||0)
+  if(permissions.includes('moderation.disputes.read'))addView('disputes','Pedidos em disputa','Moderação','support',queue.disputes?.length||0)
+  if(permissions.includes('admin.categories.manage'))addView('categories','Categorias','Catálogo','grid',extras.categories?.length||0)
+  if(permissions.includes('team.manage')||permissions.includes('team.invite.moderator'))addView('team','Acessos da equipe','Equipe','support',extras.members?.length||0)
+  if(permissions.includes('team.audit.read'))addView('audit','Auditoria','Equipe','clock')
+  const current=views.some(item=>item.id===state?.view)?state.view:(views[0]?.id||'overview')
+  const page=(id,title,description,body)=>'<section class="team-view" id="team-view-'+id+'" data-team-section="'+id+'" aria-labelledby="team-title-'+id+'"'+(id===current?'':' hidden')+'><header class="team-view__head"><p class="context">KYZE / '+esc(views.find(item=>item.id===id)?.group||'Equipe')+'</p><h2 id="team-title-'+id+'" tabindex="-1">'+title+'</h2><p>'+description+'</p></header><div class="team-view__body">'+body+'</div></section>'
+  const stats=[['Contas',counts.users,icon('support')],['Profissionais ativos',counts.professionals,icon('bag')],['Perfis pendentes',counts.pendingProfiles,icon('clock')],['Anúncios publicados',counts.publishedServices,icon('grid')],['Anúncios em análise',counts.pendingServices,icon('clock')],['Chamados abertos',counts.openTickets,icon('chat')],['Pedidos em disputa',counts.disputes,icon('support')]]
+  const shortcuts=views.filter(item=>item.id!=='overview').slice(0,4).map(item=>'<button type="button" class="team-shortcut" data-team-view="'+item.id+'">'+icon(item.symbol)+'<span>'+item.label+'</span>'+icon('arrow')+'</button>').join('')
+  const overviewBody='<div class="team-stat-grid">'+stats.map(([label,value,symbol])=>'<article class="team-stat-card"><span>'+symbol+label+'</span><strong>'+value+'</strong></article>').join('')+'</div><section class="team-shortcuts"><h3>Acesso rápido</h3><div>'+shortcuts+'</div></section>'
+  const profileBody='<div class="team-list">'+renderProfiles(queue.profiles||[],permissions,helpers)+'</div>'
+  const serviceBody='<div class="team-list">'+renderServices(queue.services||[],permissions,helpers)+'</div>'
+  const ticketBody='<div class="team-list">'+renderTickets(queue.tickets||[],extras.ticket,access,permissions,helpers)+'</div>'
+  const disputeBody='<div class="team-list">'+renderDisputes(queue.disputes||[],permissions,helpers)+'</div>'
+  const categoryBody='<div class="team-management">'+renderCategories(extras.categories||[],helpers)+'</div>'
+  const teamBody='<div class="team-management">'+renderMembers(extras.members||[],extras.searchResults||[],extras.lastInvite||'',role,helpers)+'</div>'
+  const auditBody='<div class="team-list">'+renderAudit(extras.audit||[],helpers)+'</div>'
+  const pages=[
+    permissions.includes('admin.overview')?page('overview','Visão geral','Resumo da operação e atalhos para as áreas do painel.',overviewBody):'',
+    permissions.includes('moderation.profiles.approve')||permissions.includes('moderation.profiles.suspend')?page('profiles','Perfis profissionais','Revise cadastros e acompanhe os perfis que aguardam análise.',profileBody):'',
+    permissions.includes('moderation.services.review')?page('services','Anúncios','Analise os anúncios enviados por profissionais.',serviceBody):'',
+    permissions.includes('moderation.tickets.read')?page('tickets','Atendimento','Acompanhe chamados, assuma conversas e responda aos clientes.',ticketBody):'',
+    permissions.includes('moderation.disputes.read')?page('disputes','Pedidos em disputa','Consulte pedidos encaminhados para mediação.',disputeBody):'',
+    permissions.includes('admin.categories.manage')?page('categories','Categorias do catálogo','Organize as categorias disponíveis na área Explorar.',categoryBody):'',
+    permissions.includes('team.manage')||permissions.includes('team.invite.moderator')?page('team','Acessos da equipe','Convide pessoas, consulte permissões e gerencie acessos ativos.',teamBody):'',
+    permissions.includes('team.audit.read')?page('audit','Trilha de auditoria','Consulte as ações recentes realizadas pela equipe.',auditBody):''
+  ].join('')
+  const groups=[]
+  views.forEach(item=>{
+    let group=groups.find(entry=>entry.label===item.group)
+    if(!group){group={label:item.group,items:[]};groups.push(group)}
+    group.items.push(item)
+  })
+  const navigation=groups.map(group=>'<div class="team-nav-group"><p class="team-nav-group__label">'+group.label+'</p>'+group.items.map(item=>'<button type="button" class="team-nav__link'+(item.id===current?' is-active':'')+'" data-team-view="'+item.id+'" aria-controls="team-view-'+item.id+'"'+(item.id===current?' aria-current="page"':'')+'>'+icon(item.symbol)+'<span>'+item.label+'</span>'+(item.count===null?'':'<span class="team-nav__count">'+item.count+'</span>')+'</button>').join('')+'</div>').join('')
+  const roleName=esc(roleLabels[role]||'Equipe Kyze')
+  const logout=helpers.form('team/logout','','Sair da equipe '+icon('back'))
+  return '<div class="team-admin"><aside class="team-sidebar" aria-label="Menu da equipe"><div class="team-sidebar__brand"><img src="/simbolo.png" alt=""><div><strong>Kyze</strong><span>PAINEL DA EQUIPE</span></div></div><nav class="team-nav" aria-label="Navegação do painel">'+navigation+'</nav><div class="team-sidebar__role"><span>Acesso atual</span><strong>'+roleName+'</strong></div></aside><div class="team-content"><header class="team-header"><div class="team-header__copy">'+back+'<p class="context">OPERAÇÃO KYZE</p><h1>Painel da equipe</h1></div><div class="team-header__actions"><span class="team-role">'+roleName+'</span>'+logout+'</div></header>'+pages+'</div></div>'
 }
 
 export async function renderTeamPage(access,params,api,state,helpers){
@@ -129,5 +164,5 @@ export async function renderTeamPage(access,params,api,state,helpers){
     permissions.includes('team.audit.read')?api('team/audit').then(value=>value.events):Promise.resolve([])
   ])
   const extras={categories,members,audit,searchResults:state.searchResults||[],lastInvite:state.lastInvite||'',ticket:state.ticket||null}
-  return dashboard(access,overview,queue,extras,helpers)
+  return dashboard(access,overview,queue,extras,helpers,state)
 }

@@ -47,3 +47,7 @@
 - residentKey agora é preferencial para compatibilidade; authenticatorAttachment=platform e userVerification=required foram mantidos.
 - Autenticação usa allowCredentials vinculadas à conta, preservando o vínculo do login.
 - Cloudflare Worker publicado na versão 23141d92-27a8-4a63-89b2-d2cc9c74bdef; endpoint /healthz verificado com resposta 200.
+
+## 2026-12-09 — organização do painel da equipe
+- Tela longa agrupada em menu lateral e páginas focadas para visão geral, moderação, atendimento, catálogo, equipe e auditoria.
+- A navegação respeita as permissões existentes e mantém ações e estados de formulários.

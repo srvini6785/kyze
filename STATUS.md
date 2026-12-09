@@ -60,3 +60,7 @@
 - Credencial descobrível passou de obrigatória para preferencial; autenticador integrado continua preferido e verificação do usuário segue obrigatória.
 - Login continua restrito à credencial cadastrada para a conta por allowCredentials.
 - Publicado no Cloudflare: versão 23141d92-27a8-4a63-89b2-d2cc9c74bdef; healthz respondeu 200.
+
+## Reorganização do painel da equipe
+- Painel refeito com navegação lateral, áreas separadas por função e visão geral com atalhos; permissões e formulários existentes foram preservados.
+- Navegação responsiva adapta-se a uma faixa horizontal no celular e mantém o item atual acessível por teclado.
