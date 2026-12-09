@@ -12,5 +12,10 @@
   "durable_objects": {
     "bindings": [{ "name": "MARKETPLACE", "class_name": "Marketplace" }]
   },
+  "previews": {
+    "durable_objects": {
+      "bindings": [{ "name": "MARKETPLACE", "class_name": "Marketplace" }]
+    }
+  },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Marketplace"] }]
 }
