@@ -42,3 +42,8 @@
 ## Publicação do ajuste de passkey
 - Commit c5b3917 publicado no branch de trabalho; Worker versão ca850f1a-76aa-48e2-8f42-e531eb65f9bd.
 - Verificação remota confirmou endpoint de saúde 200, asset web/team.js atualizado e proteção de sessão ativa.
+
+## 2026-12-09 — compatibilidade de passkey
+- residentKey agora é preferencial para compatibilidade; authenticatorAttachment=platform e userVerification=required foram mantidos.
+- Autenticação usa allowCredentials vinculadas à conta, preservando o vínculo do login.
+- Cloudflare Worker publicado na versão 23141d92-27a8-4a63-89b2-d2cc9c74bdef; endpoint /healthz verificado com resposta 200.

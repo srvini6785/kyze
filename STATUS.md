@@ -55,3 +55,8 @@
 - Cloudflare Worker publicado: versão ca850f1a-76aa-48e2-8f42-e531eb65f9bd.
 - Verificação ao vivo: /healthz 200; /team.js contém fluxo platform; /api/team/access sem sessão 401.
 - A tela atualizada pede Windows Hello ou Google Password Manager no Chrome; Authenticator TOTP segue não suportado.
+
+## Compatibilidade de autenticador
+- Credencial descobrível passou de obrigatória para preferencial; autenticador integrado continua preferido e verificação do usuário segue obrigatória.
+- Login continua restrito à credencial cadastrada para a conta por allowCredentials.
+- Publicado no Cloudflare: versão 23141d92-27a8-4a63-89b2-d2cc9c74bdef; healthz respondeu 200.
