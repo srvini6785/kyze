@@ -26,8 +26,68 @@ export function installSchema(db) {
     CREATE TABLE IF NOT EXISTS operations(id INTEGER PRIMARY KEY, action TEXT NOT NULL, target INTEGER NOT NULL, reason TEXT NOT NULL, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE IF NOT EXISTS ticket_claims(ticket INTEGER PRIMARY KEY REFERENCES tickets, operator TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS staff_replies(reply INTEGER PRIMARY KEY REFERENCES replies);
+    CREATE TABLE IF NOT EXISTS team_reply_authors(reply INTEGER PRIMARY KEY REFERENCES replies, staff_user INTEGER NOT NULL REFERENCES users(id));
     CREATE TABLE IF NOT EXISTS kyc_refs(professional INTEGER PRIMARY KEY REFERENCES professionals(user_id), reference TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS console_tokens(hash TEXT PRIMARY KEY, operator TEXT NOT NULL, expires INTEGER NOT NULL, type TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS category_catalog(name TEXT PRIMARY KEY, sort_order INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)));
+    CREATE TABLE IF NOT EXISTS staff_members(
+      user_id INTEGER PRIMARY KEY REFERENCES users(id),
+      role TEXT NOT NULL CHECK(role IN ('owner','admin','supervisor','moderator')),
+      permissions TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'active' CHECK(state IN ('active','revoked')),
+      invited_by INTEGER REFERENCES users(id),
+      created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS one_active_owner ON staff_members(role) WHERE role='owner' AND state='active';
+    CREATE TABLE IF NOT EXISTS staff_credentials(
+      id TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES staff_members(user_id),
+      public_key TEXT NOT NULL,
+      sign_count INTEGER NOT NULL DEFAULT 0,
+      transports TEXT NOT NULL DEFAULT '[]',
+      created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS staff_credentials_user ON staff_credentials(user_id);
+    CREATE TABLE IF NOT EXISTS team_challenges(
+      user_id INTEGER NOT NULL REFERENCES users(id),
+      purpose TEXT NOT NULL CHECK(purpose IN ('bootstrap','invite','login')),
+      challenge TEXT NOT NULL,
+      user_handle TEXT NOT NULL,
+      invite_hash TEXT,
+      auth_token TEXT NOT NULL,
+      expires INTEGER NOT NULL,
+      PRIMARY KEY(user_id,purpose)
+    );
+    CREATE TABLE IF NOT EXISTS team_sessions(
+      token_hash TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES staff_members(user_id),
+      auth_token TEXT NOT NULL,
+      expires INTEGER NOT NULL,
+      created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS team_sessions_user ON team_sessions(user_id,expires);
+    CREATE TABLE IF NOT EXISTS team_invites(
+      token_hash TEXT PRIMARY KEY,
+      target_user INTEGER NOT NULL REFERENCES users(id),
+      role TEXT NOT NULL CHECK(role IN ('admin','supervisor','moderator')),
+      created_by INTEGER NOT NULL REFERENCES users(id),
+      expires INTEGER NOT NULL,
+      used_at TEXT,
+      created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS team_invites_target ON team_invites(target_user,expires);
+    CREATE TABLE IF NOT EXISTS team_audit(
+      id INTEGER PRIMARY KEY,
+      actor INTEGER NOT NULL REFERENCES users(id),
+      target INTEGER REFERENCES users(id),
+      action TEXT NOT NULL,
+      resource TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      result TEXT NOT NULL DEFAULT 'success',
+      created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TRIGGER IF NOT EXISTS team_audit_no_update BEFORE UPDATE ON team_audit BEGIN SELECT RAISE(ABORT,'immutable'); END;
+    CREATE TRIGGER IF NOT EXISTS team_audit_no_delete BEFORE DELETE ON team_audit BEGIN SELECT RAISE(ABORT,'immutable'); END;
     CREATE TABLE IF NOT EXISTS requests(
       id INTEGER PRIMARY KEY, service INTEGER NOT NULL REFERENCES services, buyer INTEGER NOT NULL REFERENCES users, seller INTEGER NOT NULL REFERENCES users,
       title TEXT NOT NULL, scope TEXT NOT NULL, price INTEGER NOT NULL CHECK(price>0), days INTEGER NOT NULL CHECK(days>0),
@@ -50,4 +110,6 @@ export function installSchema(db) {
     CREATE TRIGGER IF NOT EXISTS journal_no_update BEFORE UPDATE ON journal BEGIN SELECT RAISE(ABORT,'immutable'); END;
     CREATE TRIGGER IF NOT EXISTS journal_no_delete BEFORE DELETE ON journal BEGIN SELECT RAISE(ABORT,'immutable'); END;
   `)
+  const addCategory = db.prepare('INSERT OR IGNORE INTO category_catalog(name,sort_order,active) VALUES(?,?,1)')
+  categories.forEach((name,index)=>addCategory.run(name,index))
 }

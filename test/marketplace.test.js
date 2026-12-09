@@ -16,7 +16,7 @@ test('jornada local com persistência e isolamento de contas',async t=>{
   const db=openStore(file)
   t.after(async()=>{db.close();await new Promise(resolve=>server.close(resolve));await rm(dir,{recursive:true,force:true})})
   const call=(path,data,cookie='',extra={})=>fetch(url+'/api/'+path,{method:data?'POST':'GET',headers:{'content-type':'application/json',cookie,...extra},body:data?JSON.stringify(data):undefined})
-  for(const path of ['/','/style.css','/app.js','/theme.js','/logo.png','/simbolo.png'])assert.equal((await fetch(url+path)).status,200)
+  for(const path of ['/','/style.css','/app.js','/theme.js','/team.js','/logo.png','/simbolo.png'])assert.equal((await fetch(url+path)).status,200)
   assert.equal((await call('panel')).status,401)
   const account={name:'Pessoa A',email:'a@example.test',password:'uma senha longa'}
   const register=await call('auth/register',account)

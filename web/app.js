@@ -92,7 +92,7 @@ const featured = [
 ]
 const profileStatus = {pending:'Aguardando verificação',approved:'Aprovado',suspended:'Suspenso'}
 const serviceStatus = {draft:'Rascunho',published:'Publicado',archived:'Arquivado'}
-let categories = [], user, panel, version = 0, noticeTimer
+let categories = [], user, panel, teamAccess = {}, teamUiState = {}, version = 0, noticeTimer
 let cleanupMotion = () => {}
 let selectSequence = 0
 function announce(message) {
@@ -388,7 +388,7 @@ function editor(s={}) {
     input('Preço (R$)','price','number','step=".01" min=".01" max="1000000" value="'+(s.price?s.price/100:'')+'"')+
     input('Prazo (dias)','days','number','min="1" max="365" value="'+esc(s.days)+'"')+'</div>','Salvar rascunho')
 }
-function dashboard() {
+function dashboard(teamAccess) {
   const destinations = [
     ['profissional','bag','Área profissional',panel.profile?profileStatus[panel.profile.status]:'Perfil e anúncios'],
     ['mensagens','chat','Mensagens','Conversas sobre serviços'],
@@ -396,6 +396,7 @@ function dashboard() {
     ['seguranca','support','Segurança','Recuperação de conta'],
     ['atendimento','support','Atendimento','Acompanhar chamados']
   ]
+  if(teamAccess?.staff) destinations.push(['equipe','support','Painel da equipe','Acessos e operações Kyze'])
   return '<div class="page-head"><div><p class="context">Minha conta</p><h1>'+esc(user.name)+'</h1></div><button class="secondary" data-logout>Sair</button></div><div class="dashboard-grid">'+destinations.map(([route,symbol,label,desc])=>'<a class="destination" href="#'+route+'">'+icon(symbol)+'<h2>'+label+'</h2><p>'+esc(desc)+'</p>'+icon('diagonal')+'</a>').join('')+'</div>'+section('Favoritos')+(panel.favorites.length?cards(panel.favorites):empty('heart','Seus serviços favoritos ficam aqui.','Use o coração no catálogo para guardar um serviço.',buttonLink('#catalogo','Explorar serviços '+icon('arrow'))))
 }
 function professional() {
@@ -411,16 +412,18 @@ function inbox(threads,active,history) {
   const conversation=active?section(esc(active.title),'<button class="text-button" data-refresh>Atualizar</button>')+note(esc(active.participant))+(locationState().params.has('before')?buttonLink(routeLink('mensagens',{thread:active.id}),'Voltar às recentes'):'')+(history.more?buttonLink(routeLink('mensagens',{thread:active.id,before:history.messages[0].id}),'Mensagens anteriores'):'')+history.messages.map(m=>'<div class="bubble message '+(m.mine?'outgoing':'incoming')+'"><strong>'+(m.mine?'Você':esc(m.name))+'</strong><p>'+esc(m.body)+'</p><small>'+esc(localDate(m.created))+'</small></div>').join('')+form('messages','<input type="hidden" name="thread" value="'+active.id+'">'+area('Sua mensagem','body',1,4000),'Enviar mensagem'):empty('chat','Selecione uma conversa')
   return back+'<h1>Mensagens</h1>'+(threads.length?'<div class="inbox"><aside class="surface">'+section('Conversas')+links+'</aside><section class="surface">'+conversation+'</section></div>':empty('chat','Você ainda não tem conversas.','Abra um serviço no catálogo para falar com o profissional.',buttonLink('#catalogo','Explorar serviços '+icon('arrow'))))
 }
-const privateRoutes = ['painel','profissional','atendimento','mensagens','pedidos','seguranca','favoritos']
-const titles = {pedidos:'Pedidos',servico:'Serviço',seguranca:'Segurança',recuperar:'Recuperar conta',catalogo:'Explorar',entrar:'Entrar',cadastro:'Criar conta',painel:'Minha conta',profissional:'Área profissional',atendimento:'Atendimento',mensagens:'Mensagens',favoritos:'Favoritos'}
+const privateRoutes = ['painel','profissional','atendimento','mensagens','pedidos','seguranca','favoritos','equipe']
+const titles = {pedidos:'Pedidos',servico:'Serviço',seguranca:'Segurança',recuperar:'Recuperar conta',catalogo:'Explorar',entrar:'Entrar',cadastro:'Criar conta',painel:'Minha conta',profissional:'Área profissional',atendimento:'Atendimento',mensagens:'Mensagens',favoritos:'Favoritos',equipe:'Equipe Kyze'}
 function locationState(){
   const [route,query=''] = location.hash.slice(1).split('?')
   return {route:Object.hasOwn(titles,route)?route:'catalogo', params:new URLSearchParams(query)}
 }
 function destination(route,params) {
+  if(route==='equipe'&&/^[a-f0-9]{64}$/.test(params.get('convite')||''))return 'equipe?convite='+params.get('convite')
   if(privateRoutes.includes(route))return route
-  if(/^servico\?id=[1-9]\d{0,9}$/.test(params.get('next')||''))return params.get('next')
-  return privateRoutes.includes(params.get('next'))?params.get('next'):'painel'
+  const next=params.get('next')||''
+  if(/^servico\?id=[1-9]\d{0,9}$/.test(next)||/^equipe\?convite=[a-f0-9]{64}$/.test(next))return next
+  return privateRoutes.includes(next)?next:'painel'
 }
 async function render() {
   cleanupControls()
@@ -437,13 +440,15 @@ async function render() {
       publicCatalog ? loadCatalog(params)
         : route==='profissional' && !categories.length ? api('categories') : null
     ])
-    let account=null
+    let account=null, access={}
     if(me.user){
       if(publicCatalog) account=await api('favorite-ids').catch(()=>null)
-      else if(!['mensagens','pedidos','seguranca','recuperar','servico'].includes(route))account=await api('panel?view='+(['profissional','atendimento'].includes(route)?route:'painel'))
+      else if(route==='painel')access=await api('team/access').catch(()=>({}))
+      else if(route==='equipe')access=await api('team/access')
+      if(!['mensagens','pedidos','seguranca','recuperar','servico','equipe'].includes(route))account=await api('panel?view='+(['profissional','atendimento'].includes(route)?route:'painel'))
     }
     if(current!==version)return
-    user=me.user; panel=account
+    user=me.user; panel=account; teamAccess=access
     if(cat?.categories)categories=cat.categories
     document.querySelector('#account').textContent=user?'Minha conta':'Entrar'
     document.querySelector('#orders-nav').hidden=!user
@@ -477,6 +482,10 @@ async function render() {
       content=orderPage(orders)
     }
     else if(route==='favoritos')content=panel.favorites.length?back+'<h1>Favoritos</h1>'+cards(panel.favorites):back+'<h1>Favoritos</h1>'+empty('heart','Seus serviços favoritos ficam aqui.','Use o coração no catálogo para guardar um serviço.',buttonLink('#catalogo','Explorar serviços '+icon('arrow')))
+    else if(route==='equipe'){
+      const {renderTeamPage}=await import('./team.js')
+      content=await renderTeamPage(teamAccess,params,api,teamUiState,{back,section,icon,esc,money,localDate,form,hidden,input,area,empty,buttonLink})
+    }
     else if(route==='profissional') content=professional()
     else if(route==='atendimento') content=support()
     else if(route==='mensagens'){
@@ -490,7 +499,7 @@ async function render() {
         active.unread=0
       }
       content=inbox(threads,active,history)
-    }else content=dashboard()
+    }else content=dashboard(teamAccess)
     document.title=(privateRoutes.includes(route)&&!user?'Entrar':titles[route])+' · Kyze'
     main.dataset.view=route
     main.innerHTML=content
@@ -518,6 +527,41 @@ main.addEventListener('submit',async event=>{
   const button=formEl.querySelector('button')
   button.disabled=true
   try{
+    if(action==='team/enroll'){
+      const {enrollTeam}=await import('./team.js')
+      await enrollTeam(api,data)
+      teamUiState={}
+      announce('Acesso da equipe ativado.')
+      if(location.hash!=='#equipe')location.hash='#equipe';else await render()
+      return
+    }
+    if(action==='team/users/search'){
+      const result=await api('team/users?q='+encodeURIComponent(data.query||''))
+      teamUiState.searchResults=result.users
+      await render()
+      announce('Busca de contas concluída.')
+      return
+    }
+    if(action.startsWith('team/')){
+      const result=await api(action,data)
+      if(action==='team/invite')teamUiState.lastInvite=result.inviteUrl
+      if(action==='team/tickets/reply')teamUiState.ticket=await api('team/ticket?id='+encodeURIComponent(data.ticketId))
+      if(action==='team/logout')teamUiState={}
+      await render()
+      announce(({
+        'team/invite':'Convite criado. Envie o link apenas à pessoa selecionada.',
+        'team/logout':'Acesso da equipe encerrado.',
+        'team/tickets/reply':'Resposta enviada ao cliente.',
+        'team/tickets/close':'Chamado encerrado.',
+        'team/categories':'Categorias atualizadas.',
+        'team/revoke':'Acesso revogado.',
+        'team/profiles/approve':'Perfil aprovado.',
+        'team/profiles/suspend':'Perfil suspenso.',
+        'team/services/decision':'Análise do anúncio concluída.',
+        'team/disputes/resume':'Pedido retomado.'
+      })[action]||'Operação concluída.')
+      return
+    }
     if(data.id)data.id=Number(data.id)
     if(data.thread)data.thread=Number(data.thread)
     if(action==='services'){data.price=Math.round(Number(data.price)*100);data.days=Number(data.days)}
@@ -557,7 +601,25 @@ main.addEventListener('click',async event=>{
     else if(button.dataset.chat){const thread=await api('conversations',{service:Number(button.dataset.chat)});location.hash=routeLink('mensagens',{thread:thread.id})}
     else if(button.hasAttribute('data-logout')){await api('logout',{});location.hash='catalogo';announce('Sessão encerrada.')}
     else if(button.dataset.favorite){await api('favorites',{id:Number(button.dataset.favorite),saved:button.dataset.saved==='true'});await render();announce('Favoritos atualizados.')}
-  }catch(error){announce(error.message)}
+    else if(button.hasAttribute('data-team-auth')){
+      const {authenticateTeam}=await import('./team.js')
+      await authenticateTeam(api)
+      await render()
+      announce('Acesso da equipe autenticado.')
+    }else if(button.dataset.teamClaim){
+      button.disabled=true
+      await api('team/tickets/claim',{ticketId:Number(button.dataset.teamClaim)})
+      teamUiState.ticket=null
+      await render()
+      announce('Chamado assumido.')
+    }else if(button.dataset.teamTicket){
+      teamUiState.ticket=await api('team/ticket?id='+encodeURIComponent(button.dataset.teamTicket))
+      await render()
+    }else if(button.hasAttribute('data-team-copy')){
+      await navigator.clipboard.writeText(teamUiState.lastInvite)
+      announce('Link do convite copiado.')
+    }
+  }catch(error){button.disabled=false;announce(error.message)}
 })
 window.addEventListener('hashchange',async()=>{
   await render()

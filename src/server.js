@@ -15,6 +15,7 @@ const assets = new Map([
   ['/app.js',['../web/app.js','text/javascript; charset=utf-8']],
   ['/theme.js', ['../web/theme.js','text/javascript; charset=utf-8']],
   ['/motion.js', ['../web/motion.js','text/javascript; charset=utf-8']],
+  ['/team.js', ['../web/team.js','text/javascript; charset=utf-8']],
   ['/style.css',['../web/style.css','text/css; charset=utf-8']],
   ['/favicon.png', ['../web/favicon.png','image/png']],
   ['/logo.png',['../logo.png','image/png']], ['/simbolo.png',['../simbolo.png','image/png']]
@@ -44,7 +45,7 @@ export function app(file=process.env.DATABASE_FILE||'data/kyze.sqlite') {
         init.duplex = 'half'
       }
       const client = process.env.TRUST_EDGE === '1' ? req.headers['x-kyze-client'] || req.socket.remoteAddress : req.socket.remoteAddress
-      const result = await handleApi(new Request(url, init), db, origin || 'http://' + req.headers.host, client)
+      const result = await handleApi(new Request(url, init), db, origin || 'http://' + req.headers.host, client, process.env)
       res.writeHead(result.status, Object.fromEntries(result.headers))
       res.end(Buffer.from(await result.arrayBuffer()))
     } catch (error) {

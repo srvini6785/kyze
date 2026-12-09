@@ -1,7 +1,7 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { Buffer } from 'node:buffer'
-import { categories } from './schema.js'
+import { handleTeamApi } from './team.js'
 import { searchCatalog } from './catalog.js'
 import { listRequests, createRequest, changeRequest, rateRequest, transaction } from './requests.js'
 import { paymentsEnabled, authenticateWebhook, checkout, refresh, webhook } from './asaas.js'
@@ -20,7 +20,7 @@ const integer = (value,max) => {
 }
 const catalog = `SELECT s.id,s.title,s.description,s.category,s.price,s.days,u.name FROM services s JOIN professionals p ON p.user_id=s.user_id JOIN users u ON u.id=s.user_id WHERE s.status='published' AND p.status='approved'`
 
-export async function handleApi(request, db, origin, client) {
+export async function handleApi(request, db, origin, client, env=process.env) {
   const url = new URL(request.url)
   const path = url.pathname
   const method = request.method
@@ -35,6 +35,7 @@ export async function handleApi(request, db, origin, client) {
   })
   if(origin.startsWith('https://'))headers.set('Strict-Transport-Security','max-age=31536000')
   const json = (data, status=200) => Response.json(data, {status, headers})
+  const activeCategories=()=>db.prepare('SELECT name FROM category_catalog WHERE active=1 ORDER BY sort_order,name').all().map(item=>item.name)
   try {
     if(method==='GET' && path==='/healthz'){db.prepare('SELECT 1').get();return json({ok:true})}
     const now = Date.now()
@@ -53,7 +54,11 @@ export async function handleApi(request, db, origin, client) {
       if (!data || typeof data!=='object' || Array.isArray(data)) fail(400,'Dados inválidos.')
     }
     if(method==='POST' && path==='/api/asaas/webhook')return json(await webhook(db,data))
-    if(method==='GET' && path==='/api/categories')return json({categories})
+    if(path.startsWith('/api/team/')){
+      const response=await handleTeamApi({request,method,path,data,db,user,authToken:token,origin,client,now,env,headers})
+      if(response)return json(response.body,response.status||200)
+    }
+    if(method==='GET' && path==='/api/categories')return json({categories:activeCategories()})
     if(method==='GET' && path==='/api/service'){
       const service=db.prepare(catalog+' AND s.id=?').get(integer(Number(url.searchParams.get('id')),2147483647))
       if(!service)fail(404,'Serviço indisponível.')
@@ -62,7 +67,7 @@ export async function handleApi(request, db, origin, client) {
       return json({service,reviews,owned})
     }
     if (method==='GET' && path==='/api/catalog') {
-      return json({categories,...searchCatalog(db,url.searchParams)})
+      return json({categories:activeCategories(),...searchCatalog(db,url.searchParams)})
     }
     if (method==='POST' && ['/api/auth/register','/api/auth/login','/api/auth/recover'].includes(path)) {
       const key=digest(path+client)
@@ -224,7 +229,7 @@ export async function handleApi(request, db, origin, client) {
     }
     if(method==='POST' && path==='/api/services') {
       if(!db.prepare('SELECT 1 FROM professionals WHERE user_id=?').get(id)) fail(403,'Preencha seu perfil profissional.')
-      if(!categories.includes(data.category)) fail(400,'Categoria inválida.')
+      if(!activeCategories().includes(data.category)) fail(400,'Categoria inválida.')
       const values=[field(data,'title',5,100),field(data,'description',20,4000),data.category,integer(data.price,100000000),integer(data.days,365)]
       if(data.id) {
         if(!db.prepare("UPDATE services SET title=?,description=?,category=?,price=?,days=? WHERE id=? AND user_id=? AND status='draft' AND id NOT IN (SELECT service_id FROM service_reviews)").run(...values,integer(data.id,2147483647),id).changes) fail(409,'Rascunho indisponível para edição.')

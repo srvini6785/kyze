@@ -47,7 +47,7 @@ export class Marketplace {
 
   fetch(request) {
     const origin = this.env.PUBLIC_ORIGIN || new URL(request.url).origin
-    return handleApi(request, this.db, origin, request.headers.get('CF-Connecting-IP') || 'unknown')
+    return handleApi(request, this.db, origin, request.headers.get('CF-Connecting-IP') || 'unknown', this.env)
   }
 }
 

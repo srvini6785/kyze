@@ -18,3 +18,22 @@
 - Impedidos recortes do logo e dos cards de categoria em telas de até 400 px; a grade passa a exibir duas colunas.
 - Removido o contorno de foco indevido aplicado ao contêiner principal após navegação por hash.
 - Verificação visual local em 320 px e 1280 px.
+
+## Análise do backlog de painéis (G0/G1)
+- PDF completo revisado e comparado com as rotas, API, schema, console privado, deploy e documentação do Kyze.
+- Confirmado: painéis de cliente e profissional existem parcialmente; moderação e administração têm apenas operações genéricas internas, sem RBAC.
+- Registrada a divergência entre o SQLite do Worker publicado e o SQLite do console VPS.
+- Arquitetura aprovada: Durable Object do Worker como fonte oficial; console VPS isolado. G2 criou RBAC, passkeys, convites, filas, administração por função e auditoria no mesmo banco publicado. E-mails e pagamentos continuam bloqueados/pendentes.
+
+## Etapa G2 — painéis e controles
+- Rota /equipe integrada à conta e ao módulo distribuído no Worker e no servidor Node.
+- Passkey/WebAuthn, convites vinculados à conta, papéis explícitos, revogação e auditoria append-only.
+- Painéis de moderação, administração e Owner usam o banco Durable Object do marketplace publicado.
+- Testes adicionados para RBAC, sessão entre contas, convite e disputa concorrente por chamado.
+- Pendentes para operação: provisionar segredo de bootstrap, escolher Owner e validar a publicação; entrega de convites ainda é manual.
+
+## Validação G2
+- npm test: 6 testes aprovados.
+- npm audit: 0 vulnerabilidades.
+- Wrangler deploy --dry-run: aprovado; 10 assets lidos, upload 981.73 KiB (167.91 KiB gzip).
+- A publicação de produção ainda depende do commit/push e do segredo de bootstrap definido pelo titular.

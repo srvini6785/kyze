@@ -4,7 +4,7 @@
 
 Na integração Git da Cloudflare, use a raiz do repositório e o comando de deploy `npx wrangler deploy`. O Wrangler prepara os arquivos públicos e cria o Durable Object SQLite da Kyze na primeira publicação. O Worker atende a interface e a API no mesmo domínio. Para testar localmente, execute `npx wrangler dev`.
 
-O primeiro banco do Worker começa vazio. Instalações Node existentes mantêm seu próprio SQLite. O painel de equipe e os backups descritos abaixo operam no banco da VPS. O catálogo do Worker lista os serviços publicados de profissionais aprovados no banco do Worker.
+O primeiro banco do Worker começa vazio. Instalações Node existentes mantêm seu próprio SQLite. O painel do site usa o banco Durable Object do Worker; o console privado e os backups VPS usam o SQLite Node da instalação. O catálogo do Worker lista os serviços publicados de profissionais aprovados no banco do Worker.
 
 Após publicar, abra `/api/me` em uma janela anônima para conferir a resposta `{"user":null}`. Em `/api/catalog`, confira as listas de categorias e serviços. Se usar pagamentos no Worker, configure `PUBLIC_ORIGIN` com o endereço HTTPS público e as credenciais do Asaas no ambiente do Worker.
 
@@ -37,24 +37,27 @@ Rode `sh hospedar.sh` após salvar. O catálogo funciona antes da ativação fin
 
 Documentação do provedor: https://docs.asaas.com/docs/checkout-com-split-de-pagamento e https://docs.asaas.com/docs/split-para-contas-com-conta-escrow .
 
-## Painel da equipe
+## Painéis da Kyze
 
-Na sua máquina, abra um túnel para a VPS e mantenha a sessão aberta:
+### Painel do site publicado
 
-```sh
-ssh -L 3091:127.0.0.1:3091 usuario@SEU-SERVIDOR
-```
+O painel de equipe do site usa o mesmo banco Durable Object SQLite do catálogo público. O acesso fica em **Minha conta → Painel da equipe** (rota #equipe) e aparece somente para contas com papel ativo.
 
-Na sessão SSH, entre na pasta da Kyze e execute `docker compose exec app node src/ops.js acesso marcos`. Abra **http://127.0.0.1:3091** no navegador da sua máquina e cole o código. O código vale por cinco minutos e permite uma entrada. A sessão dura trinta minutos. Restrinja o acesso SSH e Docker à equipe autorizada. O painel depende desse acesso e não deve ser publicado no proxy ou exposto no firewall.
+1. Configure `PUBLIC_ORIGIN` com a origem HTTPS exata do site. No projeto autenticado pelo Wrangler, crie um segredo temporário de Owner: `npx wrangler secret put KYZE_OWNER_BOOTSTRAP_TOKEN`. Use um valor aleatório com pelo menos 32 caracteres; nunca o inclua no repositório, em .dev.vars versionado ou em mensagens.
+2. Crie e entre na conta Kyze escolhida para Owner, abra **Minha conta → Painel da equipe**, informe o segredo e cadastre uma passkey com verificação do dispositivo. A configuração só funciona uma vez, antes do primeiro membro ser gravado.
+3. Depois da ativação, remova o segredo de bootstrap: `npx wrangler secret delete KYZE_OWNER_BOOTSTRAP_TOKEN`.
+4. O Owner pesquisa uma conta já existente e cria um convite. O link é de uso único, expira em 24 horas e só pode ser aceito pela conta escolhida. Confirme a identidade da pessoa por um canal confiável e entregue o link por esse canal. Ainda não há provedor de e-mail transacional nem verificação automática de e-mail.
+5. A pessoa entra na mesma conta indicada e aceita o convite com uma passkey. O Owner pode conceder Administração, Supervisão ou Moderação; Administradores podem convidar e revogar apenas Moderadores. Revogar um acesso invalida imediatamente as sessões e as passkeys daquele membro.
 
-1. O profissional cria a conta, envia o perfil, salva um rascunho e escolhe **Enviar para publicação**.
-2. A equipe confere identidade e titularidade no provedor, registra a referência da verificação em **Aprovar perfil após KYC** e vincula a carteira do recebedor em **Vincular carteira Asaas**. A interface aceita uma referência externa, sem coletar documentos ou selfies.
-3. A equipe revisa escopo, preço e prazo e publica ou devolve o anúncio. Somente anúncios publicados de profissionais aprovados aparecem no catálogo.
-4. O cliente abre **Ver serviço**, envia o briefing e acompanha em **Minha conta → Pedidos**. O profissional aceita as condições. O cliente paga por Pix ou cartão na página do Asaas. A Kyze consulta a cobrança pelo identificador do checkout, confere o valor e a divisão e registra a mudança de estado.
-5. O profissional registra a entrega e suas orientações. O cliente pode solicitar revisão, aceitar ou abrir disputa. Uma contratação concluída admite uma avaliação do comprador. A equipe pode retomar um pedido mediado quando não houver restrição financeira. O estorno é executado no Asaas e comunicado à Kyze pelo webhook.
-6. A pessoa de atendimento assume um chamado antes de responder ou encerrar. As respostas ficam visíveis na conta do cliente. O painel também exibe pedidos em disputa.
+As ações disponíveis dependem de permissões verificadas pela API: revisão de perfis e anúncios, atendimento por chamado assumido, gestão de categorias, indicadores e auditoria. A trilha de auditoria não pode ser alterada pela aplicação. O acesso da equipe dura 15 minutos e exige a sessão normal da conta Kyze e a passkey. Os papéis da equipe não podem executar operações financeiras. O painel não coleta documentos ou biometria para KYC; a aprovação registra apenas uma referência externa conferida manualmente.
 
-O código pessoal de recuperação de conta é gerado em **Minha conta → Segurança**. Guarde-o fora da plataforma. O usuário pode usá-lo para trocar a senha, encerrar sessões e recuperar o acesso.
+### Console privado das instalações VPS
+
+O console operacional local continua separado do painel do site Worker e usa somente o SQLite da instalação Node/VPS. Para acessá-lo, mantenha um túnel SSH aberto:
+
+    ssh -L 3091:127.0.0.1:3091 usuario@SEU-SERVIDOR
+
+Na sessão SSH, entre na pasta da Kyze e execute docker compose exec app node src/ops.js acesso marcos. Abra http://127.0.0.1:3091 no navegador da sua máquina e cole o código. O código vale por cinco minutos e permite uma entrada. A sessão dura trinta minutos. Restrinja o acesso SSH e Docker à equipe autorizada. Não publique o console no proxy nem o exponha no firewall.
 
 ## Dados e operação
 
@@ -71,7 +74,7 @@ A instalação usa uma instância Node com SQLite em volume persistente. O proxy
 
 ## Limites desta entrega
 
-O pacote inclui código de integração e configuração de hospedagem. Esta versão não foi executada nem homologada com uma conta Asaas. Publicação no servidor, habilitação comercial, definição de taxas e revisão contratual dependem do titular. O registro contábil local cobre recebimento bruto e reversão integral. Conciliação contábil completa por recebedor, disputa financeira avançada e tratamento de estorno parcial exigem trabalho adicional. O painel operacional usa acesso SSH e código individual. As especificações integrais de passkeys, papéis granulares, KYC automático, uploads verificados, Boost e insígnias continuam pendentes.
+O pacote inclui código de integração e configuração de hospedagem. Esta versão não foi executada nem homologada com uma conta Asaas. Publicação no servidor, habilitação comercial, definição de taxas e revisão contratual dependem do titular. O registro contábil local cobre recebimento bruto e reversão integral. Conciliação contábil completa por recebedor, disputa financeira avançada e tratamento de estorno parcial exigem trabalho adicional. O painel do Worker já usa passkeys, papéis explícitos e auditoria para as operações descritas acima; o console privado VPS continua com acesso SSH e código individual. Verificação automática de e-mail/KYC, uploads verificados, Boost, insígnias e outros itens do backlog continuam pendentes.
 
 
 ## Interface e experiência

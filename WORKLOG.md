@@ -13,3 +13,16 @@
 - Ajustados os limites do wordmark no cabeçalho e no rodapé e reorganizados os cards de categoria em duas colunas no celular estreito.
 - Removido o contorno azul indevido que surgia quando uma rota dava foco ao conteúdo principal.
 - Conferidos os layouts locais em 320 px e 1280 px.
+
+## 2026-12-09 — análise do backlog de painéis
+- Revisadas as 22 páginas do material e conferida a implementação atual do Kyze.
+- Identificado console genérico de equipe na VPS, sem RBAC; banco desse console é diferente do banco do Worker publicado.
+- Preparadas matriz de lacunas (G0) e ADR proposta de fonte de dados e acesso privilegiado (G1).
+
+## 2026-12-09 — painéis de cliente, profissional e equipe (G2)
+- Preservadas a marca, as rotas públicas, a cena 3D, o tema e a stack atual.
+- Adicionadas telas operacionais por função com permissões aplicadas no servidor; integração ao Durable Object usado pelo site Worker.
+- Passkeys para ativação/entrada da equipe, convites por conta com expiração, revogação, fila de chamados e trilha append-only.
+- Administração de categorias passou a refletir no catálogo público; ações de revisão/suspensão de perfis e anúncios ficam auditadas.
+- Financeiro real continua desabilitado; convites são entregues fora da plataforma enquanto não houver provedor de e-mail.
+- Testes de RBAC, vínculo de sessão à conta, vínculo do convite e concorrência de claims: aprovados (4/4 na suíte).
