@@ -2,6 +2,7 @@ import http from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import { openStore } from './store.js'
+import { installSearch } from './catalog.js'
 import { handleApi } from './api.js'
 
 const production=process.env.NODE_ENV==='production'
@@ -12,13 +13,15 @@ const assets = new Map([
   ['/fold.jpg',['../web/fold.jpg','image/jpeg']],
   ['/', ['../web/index.html','text/html; charset=utf-8']],
   ['/app.js',['../web/app.js','text/javascript; charset=utf-8']],
-  ['/theme.js',['../web/theme.js','text/javascript; charset=utf-8']],
+  ['/theme.js', ['../web/theme.js','text/javascript; charset=utf-8']],
+  ['/motion.js', ['../web/motion.js','text/javascript; charset=utf-8']],
   ['/style.css',['../web/style.css','text/css; charset=utf-8']],
   ['/logo.png',['../logo.png','image/png']], ['/simbolo.png',['../simbolo.png','image/png']]
 ])
 
 export function app(file=process.env.DATABASE_FILE||'data/kyze.sqlite') {
   const db = openStore(file)
+  installSearch(db)
   const server = http.createServer(async (req,res) => {
     res.setHeader('X-Content-Type-Options','nosniff')
     res.setHeader('Cache-Control','no-store')

@@ -38,7 +38,10 @@ services:
       - certificates:/data
       - caddy_config:/config
   backup:
-    image: kyze-app:local
+    build:
+      context: .
+      target: encrypted-backup
+    image: kyze-backup:local
     command: ["node","src/backup.js"]
     init: true
     restart: unless-stopped
@@ -48,6 +51,7 @@ services:
     volumes:
       - marketplace:/app/data
       - backups:/app/backups
+      - backup_keys:/app/backup-keys
   equipe:
     image: kyze-app:local
     command: ["node","src/console.js"]
@@ -65,3 +69,4 @@ volumes:
   certificates:
   caddy_config:
   backups:
+  backup_keys:

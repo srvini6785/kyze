@@ -13,6 +13,15 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, char => escapeMap[c
 const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })
 const money = cents => currency.format(cents / 100)
 const dates = new Intl.DateTimeFormat('pt-BR', {dateStyle:'short', timeStyle:'short'})
+const checkoutOrigins = new Set(['https://asaas.com', 'https://sandbox.asaas.com'])
+function trustedCheckoutUrl(value) {
+  let target
+  try { target = new URL(value) } catch { throw Error('Link de pagamento inválido. Atualize o pedido e tente novamente.') }
+  if (!checkoutOrigins.has(target.origin) || target.pathname !== '/checkoutSession/show' || target.searchParams.getAll('id').length !== 1 || [...target.searchParams.keys()].some(key => key !== 'id') || !/^[a-z\d_-]{1,100}$/i.test(target.searchParams.get('id') || '') || target.username || target.password || target.hash) {
+    throw Error('Link de pagamento inválido. Atualize o pedido e tente novamente.')
+  }
+  return target.href
+}
 const localDate = value => dates.format(new Date(value.replace(' ', 'T') + 'Z'))
 const shapes = {
   search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
@@ -40,6 +49,7 @@ const featured = [
 const profileStatus = {pending:'Aguardando verificação',approved:'Aprovado',suspended:'Suspenso'}
 const serviceStatus = {draft:'Rascunho',published:'Publicado',archived:'Arquivado'}
 let categories = [], user, panel, version = 0, noticeTimer
+let cleanupMotion = () => {}
 function announce(message) {
   clearTimeout(noticeTimer)
   notice.textContent = message
@@ -87,23 +97,33 @@ const note = value => '<p class="muted">'+value+'</p>'
 function hidden(name,value){
   return '<input type="hidden" name="'+name+'" value="'+esc(value)+'">'
 }
-function servicePage({service:s,reviews}){
-  const owned=panel?.services.some(item=>item.id===s.id)
+function servicePage({service:s,reviews,owned}){
   const details='<section class="surface">'+section('Sobre o serviço')+'<p class="body-copy">'+esc(s.description)+'</p><p class="byline">'+esc(s.name)+' · '+esc(s.category)+'</p></section>'
-  let action=buttonLink('#entrar','Entrar para contratar')
+  let action=buttonLink(routeLink('entrar',{next:'servico?id='+s.id}),'Entrar para contratar')
   if(owned)action=buttonLink('#profissional','Gerenciar anúncio')
   else if(user)action=form('orders',hidden('id',s.id)+hidden('price',s.price)+hidden('days',s.days)+hidden('scope',s.description)+hidden('title',s.title)+area('O que você precisa?', 'brief',10,4000),'Solicitar contratação')
-  return '<a class="back" href="#catalogo">'+icon('back')+'Catálogo</a><h1>'+esc(s.title)+'</h1><div class="workspace">'+details+'<section class="surface">'+section(money(s.price))+'<p>Prazo de entrega: '+s.days+' dia(s) após a confirmação do pagamento.</p>'+action+'</section></div>'+section('Avaliações')+(reviews.length?reviews.map(r=>'<article class="surface"><strong>'+r.stars+' / 5</strong><p>'+esc(r.body)+'</p></article>').join(''):note('Ainda não há avaliações publicadas.'))
+  return '<a class="back" href="#catalogo">'+icon('back')+'Catálogo</a><h1>'+esc(s.title)+'</h1><div class="workspace">'+details+'<section class="surface">'+section(money(s.price))+'<p>Prazo de entrega: '+s.days+' dia(s) após a confirmação do pagamento.</p>'+action+(user&&!owned?'<button class="secondary contact" data-chat="'+s.id+'">'+icon('chat')+'Falar com o profissional</button>':'')+'</section></div>'+section('Avaliações')+(reviews.length?reviews.map(r=>'<article class="surface"><strong>'+r.stars+' / 5</strong><p>'+esc(r.body)+'</p></article>').join(''):note('Ainda não há avaliações publicadas.'))
 }
 function recoveryPage(){
   return '<div class="auth-layout"><section class="auth-form"><h1>Recuperar conta</h1>'+form('auth/recover',input('E-mail','email','email','autocomplete="email"')+input('Código de recuperação','code','text','autocomplete="off"')+input('Nova senha','password','password','minlength="12" maxlength="128" autocomplete="new-password"'),'Recuperar acesso')+'</section><div class="auth-art" aria-hidden="true"></div></div>'
 }
-function securityPage(){
-  return back+'<h1>Segurança</h1><section class="surface">'+section('Código de recuperação')+note('Guarde o código fora da Kyze. Ele permite definir uma nova senha e perde a validade após o uso ou a emissão de outro código.')+form('recovery-code',input('Senha atual','password','password','autocomplete="current-password"'),'Gerar código')+'<output class="body-copy" id="recovery-output" hidden></output></section>'
+function securityPage(others){
+  const passwordForm=form('change-password',
+    input('Senha atual','password','password','autocomplete="current-password"')+
+    input('Nova senha','newPassword','password','autocomplete="new-password" minlength="12" maxlength="128"')+
+    note('Use pelo menos 12 caracteres. Ao salvar, as outras sessões serão encerradas e o código de recuperação anterior perderá a validade.'),
+    'Alterar senha')
+
+  return back+'<h1>Segurança</h1><section class="surface sessions">'+section('Sessões ativas')+note(others?'Outras sessões conectadas: '+others+'.':'Apenas esta sessão está conectada.')+(others?form('logout-others','','Encerrar outras sessões'):'')+'</section><section class="surface sessions">'+section('Alterar senha')+passwordForm+'</section><section class="surface">'+section('Código de recuperação')+note('Guarde o código fora da Kyze. Ele permite definir uma nova senha e perde a validade após o uso ou a emissão de outro código.')+form('recovery-code',input('Senha atual','password','password','autocomplete="current-password"'),'Gerar código')+'<output class="body-copy" id="recovery-output" hidden></output></section>'
 }
 const orderStatus={requested:'Aguardando profissional',awaiting_payment:'Aguardando pagamento',in_progress:'Em execução',revision_requested:'Revisão solicitada',delivered:'Entrega em análise',disputed:'Em mediação',completed:'Concluído',cancelled:'Cancelado'}
 function orderPage({orders,events,paymentsEnabled,sellerShare}){
-  const articles=orders.map(r=>{
+  const params=locationState().params
+  const filter=params.get('tipo')||'todos'
+  const selected=Number(params.get('id'))
+  const visible=orders.filter(r=>filter==='compras'?r.buyer===user.id:filter==='vendas'?r.seller===user.id:true)
+  const tabs='<nav class="order-tabs" aria-label="Filtrar pedidos">'+[['todos','Todos'],['compras','Minhas compras'],['vendas','Minhas vendas']].map(([value,label])=>'<a href="'+routeLink('pedidos',{tipo:value})+'" '+(value===filter?'aria-current="page"':'')+'>'+label+'</a>').join('')+'</nav>'
+  const articles=visible.map(r=>{
     const buyer=r.buyer===user.id
     const key=hidden('id',r.id)
     const change=(action,label,description)=>form('order-action',key+hidden('action',action)+(description?area(description,'note',1,4000):hidden('note',label)),label)
@@ -121,9 +141,9 @@ function orderPage({orders,events,paymentsEnabled,sellerShare}){
       if(buyer&&r.status==='completed'&&!r.stars)controls.push(form('rate',key+'<label>Nota<select name="stars">'+[5,4,3,2,1].map(i=>'<option>'+i+'</option>').join('')+'</select></label>'+area('Avaliação','body',3,2000),'Avaliar serviço'))
     }
     const history=events.filter(e=>e.request===r.id).map(e=>'<article class="bubble"><strong>'+esc(orderStatus[e.status]||e.status)+'</strong><p>'+esc(e.note)+'</p><small>'+esc(localDate(e.created))+'</small></article>').join('')
-    return '<details class="surface item"><summary>#'+r.id+' · '+esc(r.title)+' <small>'+esc(orderStatus[r.status])+'</small></summary><p>'+esc(buyer?r.seller_name:r.buyer_name)+' · '+money(r.price)+' · '+r.days+' dia(s)</p>'+section('Escopo contratado')+'<p class="body-copy">'+esc(r.scope)+'</p>'+section('Briefing')+'<p class="body-copy">'+esc(r.brief)+'</p>'+history+controls.join('')+'</details>'
+    return '<details class="surface item" '+(r.id===selected?'open':'')+'><summary>#'+r.id+' · '+esc(r.title)+' <small>'+esc(orderStatus[r.status])+'</small></summary><p>'+esc(buyer?r.seller_name:r.buyer_name)+' · '+money(r.price)+' · '+r.days+' dia(s)</p>'+section('Escopo contratado')+'<p class="body-copy">'+esc(r.scope)+'</p>'+section('Briefing')+'<p class="body-copy">'+esc(r.brief)+'</p>'+history+controls.join('')+'</details>'
   })
-  return back+'<h1>Pedidos</h1>'+(articles.join('')||empty('bag','Você ainda não tem pedidos.','Solicite um serviço pelo catálogo.',buttonLink('#catalogo','Explorar serviços')))
+  return back+'<h1>Pedidos</h1>'+tabs+(articles.join('')||(orders.length?empty('bag','Nenhum pedido nesta seleção.'):empty('bag','Você ainda não tem pedidos.','Solicite um serviço pelo catálogo.',buttonLink('#catalogo','Explorar serviços'))))
 }
 function cards(services) {
   return '<div class="service-grid">'+services.map(s => {
@@ -135,18 +155,22 @@ function cards(services) {
 function catalog(cat,params) {
   const entries = cat.categories || (categories.length ? categories : featured.map(([value])=>value))
   const q=params.get('q')||'', category=params.get('category')||''
-  const url = updates => esc(routeLink('catalogo',{q,category,...updates}))
+  const maxPrice=params.get('maxPrice')||'', days=params.get('days')||'', sort=params.get('sort')||''
+  const filters={q,category,maxPrice,days,sort}
+  const url = updates => esc(routeLink('catalogo',{...filters,...updates}))
+  const ordering=[['','Relevância'],['recent','Mais recentes'],['price','Menor preço'],['fast','Menor prazo']]
+  const advanced='<details class="search-settings" '+(maxPrice||days||sort?'open':'')+'><summary>Preço, prazo e ordenação</summary><div class="search-controls"><label>Preço máximo (R$)<input type="number" min="1" max="1000000" name="maxPrice" placeholder="Qualquer valor" value="'+esc(maxPrice)+'"></label><label>Prazo máximo (dias)<input type="number" name="days" min="1" max="365" placeholder="Qualquer prazo" value="'+esc(days)+'"></label><label>Ordenar por<select name="sort">'+ordering.map(([v,l])=>'<option value="'+v+'" '+(v===sort?'selected':'')+'>'+l+'</option>').join('')+'</select></label></div></details>'
   const categoryTile = ([value,label,symbol]) => '<a class="category-tile" href="'+url({category:value})+'" '+(category===value?'aria-current="true"':'')+'>'+icon(symbol)+'<span>'+esc(label)+'</span>'+icon('diagonal')+'</a>'
-  const finder = '<form class="finder" data-action="search"><label class="query">'+icon('search')+'<input name="q" aria-label="Buscar serviço ou profissional" type="search" maxlength="120" value="'+esc(q)+'" placeholder="Qual serviço você procura?"></label><label class="category-select"><select aria-label="Categoria" name="category"><option value="">Todas as categorias</option>'+options(category,entries)+'</select></label><button>Buscar '+icon('arrow')+'</button></form>'
-  const filtered=Boolean(q||category)
+  const finder = '<form id="catalog-search" class="finder" data-action="search"><label class="query">'+icon('search')+'<input name="q" aria-label="Buscar serviço ou profissional" type="search" maxlength="120" value="'+esc(q)+'" placeholder="Qual serviço você procura?"></label><label class="category-select"><select aria-label="Categoria" name="category"><option value="">Todas as categorias</option>'+options(category,entries)+'</select></label><button>Buscar '+icon('arrow')+'</button>'+advanced+'</form>'
+  const filtered=Boolean(q||category||maxPrice||days||sort)
   const resultTitle = filtered?'Resultados da busca':'Serviços disponíveis'
-  return '<section class="hero"><div class="hero-content"><h1>Encontre quem<br><em>faz acontecer.</em></h1><p>Encontre profissionais de design, tecnologia e criação para o seu projeto.</p></div></section>'+finder+
-    '<section class="categories">'+section('Explore por categoria','<button class="text-button" data-categories aria-expanded="false" aria-controls="all-categories">Ver todas '+icon('arrow')+'</button>')+
-    '<div class="category-grid">'+featured.filter(([value])=>entries.includes(value)).map(categoryTile).join('')+'</div><div id="all-categories" class="all-categories" hidden>'+entries.map(c=>'<a href="'+url({category:c})+'">'+esc(c)+'</a>').join('')+'</div></section>'+
-    '<section class="listings">'+section(resultTitle,filtered?'<a class="text-button" href="#catalogo">Limpar filtros ×</a>':'')+
-    (filtered?'<div class="chips">'+[q,category].filter(Boolean).map(v=>'<span class="pill">'+esc(v)+'</span>').join('')+'</div>':'')+
+  return (filtered?'<h1 class="results-title">Pesquisar serviços</h1>':'<section class="hero"><div class="hero-content"><p class="hero-eyebrow"><span aria-hidden="true"></span> TALENTO QUE TRANSFORMA IDEIAS</p><h1>Encontre quem<br><em>faz acontecer.</em></h1><p>Encontre profissionais de design, tecnologia e criação para o seu projeto.</p><a class="hero-cta" href="#profissional">Sou profissional '+icon('arrow')+'</a></div><div class="hero-stage" data-motion="off" aria-hidden="true"><div class="hero-stage__object"><span class="hero-orbit hero-orbit--one"></span><span class="hero-orbit hero-orbit--two"></span><div class="hero-glass"><span class="hero-glass__eyebrow">KYZE · CRIATIVIDADE EM MOVIMENTO</span><div class="hero-mark"><img src="/simbolo.png" alt=""></div><span class="hero-glass__caption">Ideias que viram<br><strong>projetos reais.</strong></span></div><span class="hero-float hero-float--top"><i></i> DESIGN · IDENTIDADE</span><span class="hero-float hero-float--bottom"><i></i> CÓDIGO · CRIAÇÃO</span></div></div></section>')+finder+
+    (filtered?'':'<section class="categories">'+section('Explore por categoria','<button class="text-button" data-categories aria-expanded="false" aria-controls="all-categories">Ver todas '+icon('arrow')+'</button>')+
+    '<div class="category-grid">'+featured.filter(([value])=>entries.includes(value)).map(categoryTile).join('')+'</div><div id="all-categories" class="all-categories" hidden>'+entries.map(c=>'<a href="'+url({category:c})+'">'+esc(c)+'</a>').join('')+'</div></section>')+
+    '<section class="listings">'+section(resultTitle+(cat.error?'':' <span class="result-count">'+cat.total+'</span>'),filtered?'<a class="text-button" href="#catalogo">Limpar filtros ×</a>':'')+
+    (filtered?'<div class="chips">'+[q,category,maxPrice?'Até R$ '+maxPrice:'',days?'Até '+days+' dia(s)':''].filter(Boolean).map(v=>'<span class="pill">'+esc(v)+'</span>').join('')+'</div>':'')+
     (cat.error?empty('support','Não foi possível carregar os serviços.',esc(cat.error),'<button data-refresh>Tentar novamente</button>'):cat.services.length?cards(cat.services):filtered?empty('search','Nenhum serviço encontrado','Tente outro termo ou escolha uma categoria diferente.'):empty('bag','O catálogo aguarda os primeiros serviços.','Ofereça seu trabalho na Kyze e prepare seu primeiro anúncio.',buttonLink('#profissional','Oferecer um serviço '+icon('diagonal'))))+
-    '<nav class="pagination" aria-label="Páginas de serviços">'+(cat.page>1?buttonLink(routeLink('catalogo',{q,category,page:cat.page-1}),'Anterior'):'')+(cat.more?buttonLink(routeLink('catalogo',{q,category,page:cat.page+1}),'Próxima página'):'')+'</nav></section>'
+    '<nav class="pagination" aria-label="Páginas de serviços">'+(cat.page>1?buttonLink(routeLink('catalogo',{...filters,page:cat.page-1}),'Anterior'):'')+(cat.more?buttonLink(routeLink('catalogo',{...filters,page:cat.page+1}),'Próxima página'):'')+'</nav></section>'
 }
 function auth(register, target) {
   const next = {next:target}
@@ -179,8 +203,9 @@ function support() {
   return back+'<h1>Atendimento</h1><div class="workspace"><section class="surface">'+section('Abrir chamado')+form('tickets',input('Assunto','subject','text','minlength="4" maxlength="120"')+area('Mensagem','body',5,4000),'Enviar chamado')+'</section><section class="surface">'+section('Seus chamados')+(panel.tickets.map(t=>'<details class="item"><summary><span>#'+t.id+' · '+esc(t.subject)+'</span><small>'+esc(t.status)+'</small></summary>'+panel.replies.filter(r=>r.ticket_id===t.id).map(r=>'<div class="bubble"><strong>'+(r.staff?'Equipe Kyze':'Você')+'</strong><p>'+esc(r.body)+'</p><small>'+esc(localDate(r.created))+'</small></div>').join('')+(t.status==='Encerrado'?'':form('reply','<input type="hidden" name="id" value="'+t.id+'">'+area('Complementar chamado','body',1,4000),'Enviar complemento'))+'</details>').join('')||empty('support','Nenhum chamado aberto','Se precisar de ajuda, envie uma mensagem pelo formulário.'))+'</section></div>'
 }
 function inbox(threads,active,history) {
-  const links=threads.map(t=>'<a class="thread" '+(t.id===active?.id?'aria-current="true"':'')+' href="#mensagens?thread='+t.id+'"><strong>'+esc(t.title)+'</strong><small>'+esc(t.participant)+'</small></a>').join('')
-  const conversation=active?section(esc(active.title),'<button class="text-button" data-refresh>Atualizar</button>')+note(esc(active.participant))+(history.more?buttonLink(routeLink('mensagens',{thread:active.id,before:history.messages[0].id}),'Mensagens anteriores'):'')+history.messages.map(m=>'<div class="bubble"><strong>'+esc(m.name)+'</strong><p>'+esc(m.body)+'</p><small>'+esc(localDate(m.created))+'</small></div>').join('')+form('messages','<input type="hidden" name="thread" value="'+active.id+'">'+area('Sua mensagem','body',1,4000),'Enviar mensagem'):empty('chat','Selecione uma conversa')
+  const unreadLabel=n=>n===1?'1 não lida':n+' não lidas'
+  const links=threads.map(t=>'<a class="thread" '+(t.id===active?.id?'aria-current="true"':'')+' href="#mensagens?thread='+t.id+'"><strong>'+esc(t.title)+'</strong><small>'+esc(t.participant)+'</small>'+(t.preview?'<span class="preview">'+esc(t.preview)+'</span>':'')+(t.unread?'<span class="unread">'+unreadLabel(t.unread)+'</span>':'')+'</a>').join('')
+  const conversation=active?section(esc(active.title),'<button class="text-button" data-refresh>Atualizar</button>')+note(esc(active.participant))+(locationState().params.has('before')?buttonLink(routeLink('mensagens',{thread:active.id}),'Voltar às recentes'):'')+(history.more?buttonLink(routeLink('mensagens',{thread:active.id,before:history.messages[0].id}),'Mensagens anteriores'):'')+history.messages.map(m=>'<div class="bubble message '+(m.mine?'outgoing':'incoming')+'"><strong>'+(m.mine?'Você':esc(m.name))+'</strong><p>'+esc(m.body)+'</p><small>'+esc(localDate(m.created))+'</small></div>').join('')+form('messages','<input type="hidden" name="thread" value="'+active.id+'">'+area('Sua mensagem','body',1,4000),'Enviar mensagem'):empty('chat','Selecione uma conversa')
   return back+'<h1>Mensagens</h1>'+(threads.length?'<div class="inbox"><aside class="surface">'+section('Conversas')+links+'</aside><section class="surface">'+conversation+'</section></div>':empty('chat','Você ainda não tem conversas.','Abra um serviço no catálogo para falar com o profissional.',buttonLink('#catalogo','Explorar serviços '+icon('arrow'))))
 }
 const privateRoutes = ['painel','profissional','atendimento','mensagens','pedidos','seguranca']
@@ -191,9 +216,12 @@ function locationState(){
 }
 function destination(route,params) {
   if(privateRoutes.includes(route))return route
+  if(/^servico\?id=[1-9]\d{0,9}$/.test(params.get('next')||''))return params.get('next')
   return privateRoutes.includes(params.get('next'))?params.get('next'):'painel'
 }
 async function render() {
+  cleanupMotion()
+  cleanupMotion = () => {}
   const current=++version
   const {route,params}=locationState()
   main.setAttribute('aria-busy','true')
@@ -203,17 +231,18 @@ async function render() {
     const [me,cat] = await Promise.all([
       publicCatalog ? session.catch(()=>({user:null})) : session,
       publicCatalog ? loadCatalog(params)
-        : route==='profissional' && !categories.length ? api('catalog') : null
+        : route==='profissional' && !categories.length ? api('categories') : null
     ])
     let account=null
     if(me.user){
-      if(publicCatalog) account=await api('panel').catch(()=>null)
-      else account=await api('panel')
+      if(publicCatalog) account=await api('favorite-ids').catch(()=>null)
+      else if(!['mensagens','pedidos','seguranca','recuperar','servico'].includes(route))account=await api('panel?view='+(['profissional','atendimento'].includes(route)?route:'painel'))
     }
     if(current!==version)return
     user=me.user; panel=account
     if(cat?.categories)categories=cat.categories
     document.querySelector('#account').textContent=user?'Minha conta':'Entrar'
+    document.querySelector('#orders-nav').hidden=!user
     document.querySelectorAll('[data-nav]').forEach(a=>{
       if(a.dataset.nav===route)a.setAttribute('aria-current','page')
       else a.removeAttribute('aria-current')
@@ -226,7 +255,11 @@ async function render() {
       content=servicePage(details)
     }else if(route==='recuperar')content=recoveryPage()
     else if(!user) content=auth(route==='cadastro',destination(route,params))
-    else if(route==='seguranca') content=securityPage()
+    else if(route==='seguranca'){
+      const {others}=await api('session-count')
+      if(current!==version)return
+      content=securityPage(others)
+    }
     else if(route==='pedidos'){
       const orders=await api('orders')
       if(current!==version)return
@@ -239,11 +272,22 @@ async function render() {
       const active=threads.find(t=>t.id===Number(params.get('thread')))
       const history=active?await api('messages?'+new URLSearchParams({thread:active.id,before:params.get('before')||Number.MAX_SAFE_INTEGER})):null
       if(current!==version)return
+      if(active?.unread && !params.has('before') && history.messages.length){
+        await api('messages/read',{thread:active.id,last:history.messages.at(-1).id})
+        if(current!==version)return
+        active.unread=0
+      }
       content=inbox(threads,active,history)
     }else content=dashboard()
-    document.title=(route!=='catalogo'&&!user&&route!=='cadastro'?'Entrar':titles[route])+' · Kyze'
+    document.title=(privateRoutes.includes(route)&&!user?'Entrar':titles[route])+' · Kyze'
     main.dataset.view=route
     main.innerHTML=content
+    const heroStage=main.querySelector?.('.hero-stage')
+    if(heroStage){
+      const {mountHeroScene}=await import('./motion.js')
+      if(current!==version)return
+      cleanupMotion=mountHeroScene(heroStage)
+    }
   }catch(error){
     if(current===version)main.innerHTML=empty('support','Não foi possível abrir esta página.',esc(error.message),'<button data-refresh>Tentar novamente</button>')
   }finally{if(current===version)main.removeAttribute('aria-busy')}
@@ -252,7 +296,7 @@ main.addEventListener('submit',async event=>{
   event.preventDefault()
   const formEl=event.target, action=formEl.dataset.action
   const data=Object.fromEntries(new FormData(formEl))
-  if(action==='search'){location.hash=routeLink('catalogo',{q:data.q.trim(),category:data.category});return}
+  if(action==='search'){location.hash=routeLink('catalogo',{...data,q:data.q.trim()});return}
   const button=formEl.querySelector('button')
   button.disabled=true
   try{
@@ -269,14 +313,18 @@ main.addEventListener('submit',async event=>{
       formEl.reset()
       return
     }
-    if(action==='checkout'){location.assign(result.url);return}
-    if(action==='orders'){location.hash='pedidos';announce('Solicitação enviada ao profissional.');return}
+    if(action==='checkout'){location.assign(trustedCheckoutUrl(result.url));return}
+    if(action==='orders'){location.hash=routeLink('pedidos',{id:result.id});announce('Solicitação enviada ao profissional.');return}
     const {route,params}=locationState()
-    const next=action.startsWith('auth/')?'#'+destination(route,params):action==='messages'?routeLink('mensagens',{thread:data.thread}):location.hash
+    const next=['order-action','rate','payment-refresh'].includes(action)?routeLink('pedidos',{tipo:params.get('tipo'),id:data.id}):action.startsWith('auth/')?'#'+destination(route,params):action==='messages'?routeLink('mensagens',{thread:data.thread}):location.hash
     if(next!==location.hash)location.hash=next
     else await render()
-    announce(({'messages':'Mensagem enviada.','tickets':'Chamado aberto.','reply':'Complemento enviado.','services':'Rascunho salvo.','auth/login':'Sessão iniciada.','auth/register':'Conta criada.','submit-service':'Enviado para publicação.','order-action':'Pedido atualizado.','rate':'Avaliação publicada.','auth/recover':'Acesso recuperado.','payment-refresh':'Situação atualizada.'})[action]||'Perfil salvo.')
-  }catch(error){announce(error.message)}finally{button.disabled=false}
+    announce(({'messages':'Mensagem enviada.','tickets':'Chamado aberto.','reply':'Complemento enviado.','services':'Rascunho salvo.','auth/login':'Sessão iniciada.','auth/register':'Conta criada.','submit-service':'Enviado para publicação.','order-action':'Pedido atualizado.','rate':'Avaliação publicada.','change-password':'Senha alterada. Você pode gerar um novo código de recuperação.','logout-others':'Outras sessões encerradas.','auth/recover':'Acesso recuperado.','payment-refresh':'Situação atualizada.'})[action]||'Perfil salvo.')
+   }catch(error){
+    let message=formEl.querySelector('[role="alert"]')
+    if(!message){message=document.createElement('p');message.className='form-error';message.setAttribute('role','alert');button.before(message)}
+    message.textContent=error.message
+  }finally{button.disabled=false}
 })
 main.addEventListener('click',async event=>{
   const button=event.target.closest('button')
@@ -297,8 +345,7 @@ window.addEventListener('hashchange',async()=>{
   await render()
   main.focus({preventScroll:true})
   const {route,params}=locationState()
-  if(route==='catalogo'&&params.size)document.querySelector('.listings')?.scrollIntoView()
-  else window.scrollTo(0,0)
+  window.scrollTo(0,0)
 })
 render()
 

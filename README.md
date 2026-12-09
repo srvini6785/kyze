@@ -58,12 +58,14 @@ O código pessoal de recuperação de conta é gerado em **Minha conta → Segur
 
 ## Dados e operação
 
-A instalação usa uma instância Node com SQLite em volume persistente. O proxy Caddy gerencia HTTPS. Os snapshots do banco são feitos a cada 15 minutos e o processo guarda os 96 mais recentes em um segundo volume da mesma VPS. Para recuperação de perda do servidor, copie snapshots concluídos para outro destino sob seu controle. Uma instalação nova começa com catálogo vazio.
+A instalação usa uma instância Node com SQLite em volume persistente. O proxy Caddy gerencia HTTPS. Os snapshots do banco são feitos a cada 15 minutos e o processo guarda os 96 mais recentes em um segundo volume da mesma VPS. Para recuperação de perda do servidor, exporte os snapshots criptografados e guarde uma cópia da chave de recuperação em local separado. Cada novo backup usa age. O SQLite principal e snapshots antigos com extensão .sqlite continuam legíveis para quem tiver acesso aos respectivos volumes. Uma instalação nova começa com catálogo vazio.
 
 - Status dos serviços: `docker compose ps`
 - Logs operacionais: `docker compose logs --tail=100 app edge backup`
 - Lista de snapshots: `docker compose exec backup ls -lt /app/backups`
-- Exportar snapshot: `docker compose cp backup:/app/backups/NOME.sqlite ./copia-kyze.sqlite`
+- Exportar o backup criptografado com `docker compose cp backup:/app/backups/NOME.sqlite.age ./copia.sqlite.age`.
+- Guarde a chave uma vez em local privado, fora da VPS e separado dos backups. Em uma pasta privada fora do projeto, execute `docker cp "$(docker compose -f /caminho/para/compose.yaml ps -q backup):/app/backup-keys/identity.txt" ./kyze-identity.txt`. A perda dessa chave impede a recuperação das cópias criptografadas.
+- Na máquina de recuperação com age instalado, em uma pasta privada, execute `umask 077` e `age -d -i kyze-identity.txt -o copia-kyze.sqlite copia.sqlite.age`. Use um nome de saída livre. Continue com a restauração abaixo.
 - Recuperar em uma **nova instalação com volume vazio**: na pasta nova com .env configurado, execute `docker compose build app` e `docker compose run --rm --no-deps -v "$PWD/copia-kyze.sqlite:/restore.sqlite:ro" app sh -c 'test ! -e /app/data/kyze.sqlite && cp /restore.sqlite /app/data/kyze.sqlite'`. Em seguida, inicie o Compose. Mantenha a instalação anterior preservada. Faça a troca do domínio após a conferência dos dados. O arquivo de snapshot deve ser legível pelo usuário node do contêiner.
 - Conciliação após interrupção: em Pedidos, use **Atualizar pagamento**. Uma criação de checkout com resposta incerta fica reservada. A notificação com a referência da operação permite associar a sessão sem emitir outra cobrança. Divergências de valor, identificação ou destinatário requerem análise no Asaas. Consulte o extrato do provedor para liquidações e taxas efetivas.
 
@@ -71,3 +73,9 @@ A instalação usa uma instância Node com SQLite em volume persistente. O proxy
 
 O pacote inclui código de integração e configuração de hospedagem. Esta versão não foi executada nem homologada com uma conta Asaas. Publicação no servidor, habilitação comercial, definição de taxas e revisão contratual dependem do titular. O registro contábil local cobre recebimento bruto e reversão integral. Conciliação contábil completa por recebedor, disputa financeira avançada e tratamento de estorno parcial exigem trabalho adicional. O painel operacional usa acesso SSH e código individual. As especificações integrais de passkeys, papéis granulares, KYC automático, uploads verificados, Boost e insígnias continuam pendentes.
 
+
+## Interface e experiência
+
+A identidade visual mantém o símbolo, a paleta azul e ciano e a arte metálica da Kyze. O hero usa camadas CSS 3D e reage ao mouse e ao toque, sem WebGL ou dependências adicionais. O movimento pausa fora da área visível, é removido ao navegar e fica estático quando o sistema pede movimento reduzido; no toque, o tilt acontece enquanto a pessoa pressiona a cena.
+
+Para conferir localmente, use Node 24.15 ou superior e execute `node src/server.js`; abra `http://127.0.0.1:3000`. Rode `npm test` para a suíte existente. No navegador, confira a página em 320, 375, 768, 1440 e 3840 px de largura, navegue por teclado e ative **Reduzir movimento** nas configurações de acessibilidade do sistema. Teste também os temas claro, escuro e sistema. No deploy Cloudflare, rode `npx wrangler dev`.

@@ -14,6 +14,14 @@ export function installSchema(db) {
     CREATE TABLE IF NOT EXISTS conversations(id INTEGER PRIMARY KEY, service_id INTEGER NOT NULL REFERENCES services, buyer INTEGER NOT NULL REFERENCES users, seller INTEGER NOT NULL REFERENCES users, CHECK(buyer<>seller), UNIQUE(service_id,buyer));
     CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, conversation INTEGER NOT NULL REFERENCES conversations, sender INTEGER NOT NULL REFERENCES users, body TEXT NOT NULL, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
     CREATE INDEX IF NOT EXISTS messages_thread ON messages(conversation,id);
+    CREATE TABLE IF NOT EXISTS conversation_reads(
+      conversation INTEGER NOT NULL REFERENCES conversations,
+      reader INTEGER NOT NULL REFERENCES users,
+      last_seen INTEGER NOT NULL,
+      PRIMARY KEY(conversation,reader)
+    );
+    CREATE INDEX IF NOT EXISTS conversations_buyer ON conversations(buyer,id);
+    CREATE INDEX IF NOT EXISTS conversations_seller ON conversations(seller,id);
     CREATE TABLE IF NOT EXISTS service_reviews(service_id INTEGER PRIMARY KEY REFERENCES services, submitted TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE IF NOT EXISTS operations(id INTEGER PRIMARY KEY, action TEXT NOT NULL, target INTEGER NOT NULL, reason TEXT NOT NULL, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE IF NOT EXISTS ticket_claims(ticket INTEGER PRIMARY KEY REFERENCES tickets, operator TEXT NOT NULL);
