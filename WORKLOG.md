@@ -52,3 +52,6 @@
 - Tela longa agrupada em menu lateral e páginas focadas para visão geral, moderação, atendimento, catálogo, equipe e auditoria.
 - A navegação respeita as permissões existentes e mantém ações e estados de formulários.
 - Cloudflare publicou a navegação reorganizada na versão fc62da00-a62a-4593-9912-83ef0a36df25; health e os módulos atualizados verificados ao vivo.
+
+## 2026-12-09 — shell do painel
+- Isolada a navegação administrativa da navegação pública para tornar a mudança de contexto visível; identidade, tema e rotas públicas continuam preservados.

@@ -503,6 +503,7 @@ async function render() {
     document.title=(privateRoutes.includes(route)&&!user?'Entrar':titles[route])+' · Kyze'
     main.dataset.view=route
     main.innerHTML=content
+    document.documentElement.dataset.teamAdmin=String(route==='equipe'&&Boolean(main.querySelector('.team-admin')))
     cleanupControls=enhanceSelects(main)
     if(main.classList){
       main.classList.remove('page-enter')
@@ -516,7 +517,7 @@ async function render() {
       cleanupMotion=mountHeroScene(heroStage)
     }
   }catch(error){
-    if(current===version)main.innerHTML=empty('support','Não foi possível abrir esta página.',esc(error.message),'<button data-refresh>Tentar novamente</button>')
+    if(current===version){document.documentElement.dataset.teamAdmin='false';main.innerHTML=empty('support','Não foi possível abrir esta página.',esc(error.message),'<button data-refresh>Tentar novamente</button>')}
   }finally{if(current===version)main.removeAttribute('aria-busy')}
 }
 main.addEventListener('submit',async event=>{

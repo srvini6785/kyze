@@ -65,3 +65,6 @@
 - Painel refeito com navegação lateral, áreas separadas por função e visão geral com atalhos; permissões e formulários existentes foram preservados.
 - Navegação responsiva adapta-se a uma faixa horizontal no celular e mantém o item atual acessível por teclado.
 - Publicação confirmada: versão Cloudflare fc62da00-a62a-4593-9912-83ef0a36df25; /healthz, /app.js e /team.js responderam 200 e contêm a navegação nova.
+
+## Modo administrativo dedicado
+- Área autenticada da equipe agora usa shell administrativo separado da navegação pública, com menu fixo, conteúdo em largura completa e atalhos essenciais no cabeçalho.
