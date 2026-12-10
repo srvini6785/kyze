@@ -7,9 +7,14 @@
   },
   "scripts": {
     "start": "node src/server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "test:e2e": "playwright test",
+    "test:all": "npm test && npm run test:e2e"
   },
   "dependencies": {
     "@simplewebauthn/server": "14.2.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2"
   }
 }

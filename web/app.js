@@ -4,6 +4,7 @@ const themeButton = document.querySelector('#theme-toggle')
 const themeMedia = window.matchMedia?.('(prefers-color-scheme: dark)') || {matches:false,addEventListener(){}}
 const prefersReducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
 let cleanupControls = () => {}
+let teamPollTimer
 const appliedTheme = () => {
   const preference = document.documentElement.dataset.theme
   return preference === 'system' ? (themeMedia.matches ? 'dark' : 'light') : preference
@@ -91,7 +92,7 @@ const featured = [
   ['Produção musical','Produção musical','sound']
 ]
 const profileStatus = {pending:'Aguardando verificação',approved:'Aprovado',suspended:'Suspenso'}
-const serviceStatus = {draft:'Rascunho',published:'Publicado',archived:'Arquivado'}
+const serviceStatus = {draft:'Rascunho',published:'Publicado',archived:'Pausado',pending:'Em análise',rejected:'Recusado'}
 let categories = [], user, panel, teamAccess = {}, teamUiState = {}, version = 0, noticeTimer
 let cleanupMotion = () => {}
 let selectSequence = 0
@@ -401,9 +402,16 @@ function dashboard(teamAccess) {
 }
 function professional() {
   const p=panel.profile
-  return back+'<h1>Área profissional</h1><div class="workspace"><section class="surface">'+section('Perfil profissional',p?'<span class="pill">'+esc(profileStatus[p.status])+'</span>':'')+form('professional',area('Apresentação profissional','bio',20,2000,p?.bio),p?'Salvar apresentação':'Solicitar perfil')+'</section><section class="surface">'+section('Seus anúncios')+(p?note('Os rascunhos ficam privados até a verificação do perfil e a análise do anúncio.')+panel.services.map(s=>'<details class="item"><summary><span>'+esc(s.title)+'</span><small>'+esc(serviceStatus[s.status])+' · '+money(s.price)+'</small></summary>'+(s.submitted?note('Anúncio enviado para análise.'):s.status==='draft'?editor(s)+form('submit-service',hidden('id',s.id),'Enviar para publicação'):'<p>'+esc(s.description)+'</p>')+'</details>').join('')+'<details class="item new-draft" '+(!panel.services.length?'open':'')+'><summary>Novo rascunho</summary>'+editor()+'</details>':empty('bag','Prepare seu perfil','Envie sua apresentação para começar a criar rascunhos.'))+'</section></div>'
-}
-function support() {
+  const serviceActions=s=>{
+    const duplicate=form('service-action',hidden('id',s.id)+hidden('action','duplicate'),'Duplicar anúncio')
+    if(s.submitted)return note('Em análise. Você verá aqui o resultado da revisão.')+duplicate
+    if(s.status==='draft')return (s.reviewState==='rejected'?note('Análise recusada: '+esc(s.reviewNote||'Revise os dados e envie novamente.')):'')+editor(s)+form('submit-service',hidden('id',s.id),'Enviar para publicação')+form('service-action',hidden('id',s.id)+hidden('action','delete'),'Excluir rascunho')+duplicate
+    if(s.status==='published')return '<p>'+esc(s.description)+'</p><div class="two-fields">'+form('service-action',hidden('id',s.id)+hidden('action','pause'),'Pausar anúncio')+duplicate+'</div>'
+    if(s.status==='archived')return '<p>'+esc(s.description)+'</p><div class="two-fields">'+form('service-action',hidden('id',s.id)+hidden('action','republish'),'Republicar anúncio')+form('service-action',hidden('id',s.id)+hidden('action','delete'),'Excluir anúncio')+duplicate+'</div>'
+    return '<p>'+esc(s.description)+'</p>'
+  }
+  return back+'<h1>Área profissional</h1><div class="workspace"><section class="surface">'+section('Perfil profissional',p?'<span class="pill">'+esc(profileStatus[p.status])+'</span>':'')+form('professional',area('Apresentação profissional','bio',20,2000,p?.bio),p?'Salvar apresentação':'Solicitar perfil')+'</section><section class="surface">'+section('Seus anúncios')+(p?note('Os rascunhos ficam privados até a verificação do perfil e a análise do anúncio.')+panel.services.map(s=>'<details class="item"><summary><span>'+esc(s.title)+'</span><small>'+esc(s.submitted?'Em análise':s.reviewState==='rejected'?'Recusado':serviceStatus[s.status])+' · '+money(s.price)+'</small></summary>'+serviceActions(s)+'</details>').join('')+'<details class="item new-draft" '+(!panel.services.length?'open':'')+'><summary>Novo rascunho</summary>'+editor()+'</details>':empty('bag','Prepare seu perfil','Envie sua apresentação para começar a criar rascunhos.'))+'</section></div>'
+}function support() {
   return back+'<h1>Atendimento</h1><div class="workspace"><section class="surface">'+section('Abrir chamado')+form('tickets',input('Assunto','subject','text','minlength="4" maxlength="120"')+area('Mensagem','body',5,4000),'Enviar chamado')+'</section><section class="surface">'+section('Seus chamados')+(panel.tickets.map(t=>'<details class="item"><summary><span>#'+t.id+' · '+esc(t.subject)+'</span><small>'+esc(t.status)+'</small></summary>'+panel.replies.filter(r=>r.ticket_id===t.id).map(r=>'<div class="bubble"><strong>'+(r.staff?'Equipe Kyze':'Você')+'</strong><p>'+esc(r.body)+'</p><small>'+esc(localDate(r.created))+'</small></div>').join('')+(t.status==='Encerrado'?'':form('reply','<input type="hidden" name="id" value="'+t.id+'">'+area('Complementar chamado','body',1,4000),'Enviar complemento'))+'</details>').join('')||empty('support','Nenhum chamado aberto','Se precisar de ajuda, envie uma mensagem pelo formulário.'))+'</section></div>'
 }
 function inbox(threads,active,history) {
@@ -425,7 +433,34 @@ function destination(route,params) {
   if(/^servico\?id=[1-9]\d{0,9}$/.test(next)||/^equipe\?convite=[a-f0-9]{64}$/.test(next))return next
   return privateRoutes.includes(next)?next:'painel'
 }
+function filterTeamQueue(){
+  const search=(main.querySelector('[data-ticket-search]')?.value||'').trim().toLocaleLowerCase('pt-BR')
+  const status=main.querySelector('[data-ticket-filter]')?.value||'all'
+  let visible=0
+  main.querySelectorAll('.ticket-queue__item').forEach(item=>{
+    const show=(!search||item.dataset.ticketSearch.includes(search))&&(status==='all'||item.dataset.ticketStatus===status)
+    item.hidden=!show
+    if(show)visible++
+  })
+  const empty=main.querySelector('.ticket-queue__filtered')
+  if(empty)empty.hidden=visible!==0
+  const count=main.querySelector('.ticket-queue__count')
+  if(count){count.textContent=String(visible);count.setAttribute('aria-label',visible+' chamados visíveis')}
+}
+function scheduleTeamPoll(){
+  globalThis.clearTimeout?.(teamPollTimer)
+  const {route}=locationState()
+  if(route!=='equipe'||!teamAccess?.staff?.authenticated||!teamAccess.staff.permissions?.includes('moderation.queue')||teamUiState.view!=='tickets')return
+  teamPollTimer=globalThis.setTimeout(async()=>{
+    if(document.hidden){scheduleTeamPoll();return}
+    const editing=main.querySelector('.team-admin :focus')
+    const hasDraft=[...main.querySelectorAll('.team-admin input:not([type="hidden"]),.team-admin textarea')].some(field=>field.value.trim())
+    if(editing||hasDraft){scheduleTeamPoll();return}
+    await render()
+  },15000)
+}
 async function render() {
+  globalThis.clearTimeout?.(teamPollTimer)
   cleanupControls()
   cleanupMotion()
   cleanupMotion = () => {}
@@ -503,6 +538,7 @@ async function render() {
     document.title=(privateRoutes.includes(route)&&!user?'Entrar':titles[route])+' · Kyze'
     main.dataset.view=route
     main.innerHTML=content
+    if(route==='equipe')filterTeamQueue()
     document.documentElement.dataset.teamAdmin=String(route==='equipe'&&Boolean(main.querySelector('.team-admin')))
     cleanupControls=enhanceSelects(main)
     if(main.classList){
@@ -518,7 +554,7 @@ async function render() {
     }
   }catch(error){
     if(current===version){document.documentElement.dataset.teamAdmin='false';main.innerHTML=empty('support','Não foi possível abrir esta página.',esc(error.message),'<button data-refresh>Tentar novamente</button>')}
-  }finally{if(current===version)main.removeAttribute('aria-busy')}
+  }finally{if(current===version){main.removeAttribute('aria-busy');scheduleTeamPoll()}}
 }
 main.addEventListener('submit',async event=>{
   event.preventDefault()
@@ -526,6 +562,9 @@ main.addEventListener('submit',async event=>{
   const data=Object.fromEntries(new FormData(formEl))
   if(action==='search'){location.hash=routeLink('catalogo',{...data,q:data.q.trim()});return}
   const button=formEl.querySelector('button')
+  button.disabled=true
+  formEl.setAttribute('aria-busy','true')
+  announce('Processando…')
   button.disabled=true
   try{
     if(action==='team/enroll'){
@@ -546,14 +585,19 @@ main.addEventListener('submit',async event=>{
     if(action.startsWith('team/')){
       const result=await api(action,data)
       if(action==='team/invite')teamUiState.lastInvite=result.inviteUrl
-      if(action==='team/tickets/reply')teamUiState.ticket=await api('team/ticket?id='+encodeURIComponent(data.ticketId))
+      if(['team/tickets/reply','team/tickets/note','team/tickets/transfer','team/tickets/resolve','team/tickets/close'].includes(action)){teamUiState.view='tickets';teamUiState.ticket=await api('team/ticket?id='+encodeURIComponent(data.ticketId))}
+      if(action==='team/tickets/release'){teamUiState.view='tickets';teamUiState.ticket=null}
       if(action==='team/logout')teamUiState={}
       await render()
       announce(({
         'team/invite':'Convite criado. Envie o link apenas à pessoa selecionada.',
         'team/logout':'Acesso da equipe encerrado.',
         'team/tickets/reply':'Resposta enviada ao cliente.',
-        'team/tickets/close':'Chamado encerrado.',
+        'team/tickets/note':'Nota interna adicionada.',
+        'team/tickets/transfer':'Chamado transferido.',
+        'team/tickets/release':'Chamado devolvido à fila.',
+        'team/tickets/resolve':'Chamado marcado como resolvido.',
+        'team/tickets/close':'Chamado fechado.',
         'team/categories':'Categorias atualizadas.',
         'team/revoke':'Acesso revogado.',
         'team/profiles/approve':'Perfil aprovado.',
@@ -582,12 +626,19 @@ main.addEventListener('submit',async event=>{
     const next=['order-action','rate','payment-refresh'].includes(action)?routeLink('pedidos',{tipo:params.get('tipo'),id:data.id}):action.startsWith('auth/')?'#'+destination(route,params):action==='messages'?routeLink('mensagens',{thread:data.thread}):location.hash
     if(next!==location.hash)location.hash=next
     else await render()
-    announce(({'messages':'Mensagem enviada.','tickets':'Chamado aberto.','reply':'Complemento enviado.','services':'Rascunho salvo.','auth/login':'Sessão iniciada.','auth/register':'Conta criada.','submit-service':'Enviado para publicação.','order-action':'Pedido atualizado.','rate':'Avaliação publicada.','change-password':'Senha alterada. Você pode gerar um novo código de recuperação.','logout-others':'Outras sessões encerradas.','auth/recover':'Acesso recuperado.','payment-refresh':'Situação atualizada.'})[action]||'Perfil salvo.')
+    announce(({'messages':'Mensagem enviada.','tickets':'Chamado aberto.','reply':'Complemento enviado.','services':'Rascunho salvo.','auth/login':'Sessão iniciada.','auth/register':'Conta criada.','submit-service':'Enviado para publicação.','order-action':'Pedido atualizado.','rate':'Avaliação publicada.','change-password':'Senha alterada. Você pode gerar um novo código de recuperação.','logout-others':'Outras sessões encerradas.','auth/recover':'Acesso recuperado.','payment-refresh':'Situação atualizada.','service-action':'Anúncio atualizado.'})[action]||'Perfil salvo.')
    }catch(error){
     let message=formEl.querySelector('[role="alert"]')
     if(!message){message=document.createElement('p');message.className='form-error';message.setAttribute('role','alert');button.before(message)}
     message.textContent=error.message
-  }finally{button.disabled=false}
+    announce(error.message)
+  }finally{button.disabled=false;formEl.removeAttribute('aria-busy')}
+})
+main.addEventListener('input',event=>{
+  if(event.target.matches('[data-ticket-search]')){teamUiState.queueSearch=event.target.value;filterTeamQueue()}
+})
+main.addEventListener('change',event=>{
+  if(event.target.matches('[data-ticket-filter]')){teamUiState.queueFilter=event.target.value;filterTeamQueue()}
 })
 main.addEventListener('click',async event=>{
   const button=event.target.closest('button')
@@ -622,14 +673,19 @@ main.addEventListener('click',async event=>{
       announce('Acesso da equipe autenticado.')
     }else if(button.dataset.teamClaim){
       button.disabled=true
+      announce('Assumindo chamado…')
       await api('team/tickets/claim',{ticketId:Number(button.dataset.teamClaim)})
-      teamUiState.ticket=null
+      teamUiState.view='tickets'
+      teamUiState.ticket=await api('team/ticket?id='+encodeURIComponent(button.dataset.teamClaim))
       await render()
-      announce('Chamado assumido.')
+      announce('Chamado assumido. A conversa está aberta.')
     }else if(button.dataset.teamTicket){
+      button.disabled=true
+      announce('Abrindo conversa…')
+      teamUiState.view='tickets'
       teamUiState.ticket=await api('team/ticket?id='+encodeURIComponent(button.dataset.teamTicket))
       await render()
-    }else if(button.hasAttribute('data-team-copy')){
+      announce('Conversa carregada.')    }else if(button.hasAttribute('data-team-copy')){
       await navigator.clipboard.writeText(teamUiState.lastInvite)
       announce('Link do convite copiado.')
     }

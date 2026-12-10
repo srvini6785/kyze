@@ -55,3 +55,12 @@
 
 ## 2026-12-09 — shell do painel
 - Isolada a navegação administrativa da navegação pública para tornar a mudança de contexto visível; identidade, tema e rotas públicas continuam preservados.
+
+## 2026-12-09 — atendimento e fluxo de anúncios
+- Raiz confirmada: o render do painel comparava `assignedTo` com `access.userId`, que não era o campo emitido para a equipe (`access.staff.userId`); além disso, a ação de assumir limpava o ticket selecionado. Agora o ID é normalizado e a conversa abre após o claim.
+- Claim foi mantido/fechado em operação SQL condicional dentro de transação, com conflito nomeado, data de atribuição, idempotência do próprio responsável e auditoria. Foram adicionados estados, polling de fila, timeout de 24 h, leitura de histórico e ações autorizadas no servidor.
+- A tela de tickets virou espaço de trabalho em duas colunas com fallback empilhado em telas estreitas; inclusão de cliente, prioridade, status, mensagens, nota interna, transferência e encerramento.
+- Ciclo textual de serviços: endpoints de pausa, republicação, duplicação e exclusão protegida; registro de estado e motivo da revisão; testes de análise, rejeição, reenvio e publicação.
+- Testes locais: npm test (8/8), Playwright Chromium (3/3), npm audit (0 vulnerabilidades). Verificações E2E medem overflow em seis larguras e tema claro/escuro no painel.
+- Limitações sem validação: carga k6 em staging (k6 ausente e staging não fornecido), Firefox/WebKit/Edge e aparelhos móveis reais. Upload e compressão de imagem requerem bucket externo ainda não configurado. Não foi feita alegação de Lighthouse 90+.
+- Procedimentos de QA manual, comandos e limites estão em docs/ticket-and-service-qa.md.

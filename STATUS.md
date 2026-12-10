@@ -68,3 +68,12 @@
 
 ## Modo administrativo dedicado
 - Área autenticada da equipe agora usa shell administrativo separado da navegação pública, com menu fixo, conteúdo em largura completa e atalhos essenciais no cabeçalho.
+
+## Correções de atendimento e anúncios — 2026-12-09
+- Corrigida a comparação do ID do atendente autenticado e a abertura imediata da conversa após claim.
+- Claim permanece atômico e retorna conflito explícito com nome/horário; permissões de leitura e escrita são verificadas na API. Polling leve de 15 s e liberação de claims inativos em 24 h.
+- Atendimento agora apresenta fila e conversa lado a lado, filtros, dados do cliente, histórico, notas privadas, resposta, transferência, devolução e encerramento.
+- O fluxo textual de serviços tem cobertura de criação/edição, análise/rejeição/reenvio/publicação, pausar/republicar, duplicar e excluir com regras de propriedade e pedidos ativos.
+- Validação local: npm test 8/8; Playwright Chromium 3/3; npm audit sem vulnerabilidades. Matriz visual inclui 320, 375, 768, 1024, 1440 e 1920 px.
+- Pendente: upload de mídia exige bucket/configuração externa; k6, outros navegadores, dispositivos reais, Lighthouse e homologação de carga em staging não foram executados.
+- Ver roteiro e execução manual em docs/ticket-and-service-qa.md.

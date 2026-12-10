@@ -14,6 +14,14 @@ const field = (data,key,min,max) => {
   if (value.length < min || value.length > max) fail(400,'Confira o campo '+key+'.')
   return value
 }
+const onlyKeys=(data,allowed)=>{
+  if(Object.keys(data||{}).some(key=>!allowed.includes(key)))fail(400,'Dados inválidos para esta operação.')
+}
+const rateLimit=(db,key,client,now,maximum)=>{
+  const hash=digest(key+':'+String(client||'unknown'))
+  const row=db.prepare('INSERT INTO limits VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET count=CASE WHEN expires<=? THEN 1 ELSE count+1 END,expires=CASE WHEN expires<=? THEN excluded.expires ELSE expires END RETURNING count').get(hash,now+600000,now,now)
+  if(row.count>maximum)fail(429,'Muitas solicitações. Aguarde alguns minutos e tente novamente.')
+}
 const integer = (value,max) => {
   if (!Number.isSafeInteger(value) || value < 1 || value > max) fail(400,'Valor fora do intervalo.')
   return value
@@ -152,9 +160,15 @@ export async function handleApi(request, db, origin, client, env=process.env) {
       return json({code})
     }
     if(method==='POST' && path==='/api/submit-service'){
-      const result=db.prepare("INSERT INTO service_reviews(service_id) SELECT id FROM services WHERE id=? AND user_id=? AND status='draft' ON CONFLICT DO NOTHING").run(integer(data.id,2147483647),id)
-      if(!result.changes)fail(409,'Anúncio indisponível para envio.')
-      return json({ok:true})
+      onlyKeys(data,['id'])
+      rateLimit(db,'submit-service:'+id,client,now,20)
+      const service=integer(data.id,2147483647)
+      transaction(db,()=>{
+        const result=db.prepare("INSERT INTO service_reviews(service_id) SELECT id FROM services WHERE id=? AND user_id=? AND status='draft' ON CONFLICT DO NOTHING").run(service,id)
+        if(!result.changes)fail(409,'Anúncio indisponível para envio.')
+        db.prepare("INSERT INTO service_review_state(service_id,professional,state,note,updated) VALUES(?,?,'pending','',CURRENT_TIMESTAMP) ON CONFLICT(service_id) DO UPDATE SET professional=excluded.professional,state='pending',note='',updated=CURRENT_TIMESTAMP").run(service,id)
+      })
+      return json({ok:true,status:'pending'})
     }
     if(method==='GET' && path==='/api/orders')return json({...listRequests(db,id),paymentsEnabled,sellerShare:Number(process.env.SELLER_SHARE_BPS)||null})
     if(method==='POST' && path==='/api/orders')return json(createRequest(db,id,integer(data.id,2147483647),field(data,'brief',10,4000),data.price,data.days,data.scope,data.title),201)
@@ -211,7 +225,7 @@ export async function handleApi(request, db, origin, client, env=process.env) {
         panel.profile=db.prepare('SELECT bio,status FROM professionals WHERE user_id=?').get(id)||null
       }
       if(view==='all'||view==='profissional'){
-        panel.services=db.prepare('SELECT s.*,v.submitted FROM services s LEFT JOIN service_reviews v ON v.service_id=s.id WHERE s.user_id=? ORDER BY s.id DESC').all(id)
+        panel.services=db.prepare('SELECT s.*,v.submitted,r.state AS reviewState,r.note AS reviewNote FROM services s LEFT JOIN service_reviews v ON v.service_id=s.id LEFT JOIN service_review_state r ON r.service_id=s.id WHERE s.user_id=? ORDER BY s.id DESC').all(id)
       }
       if(view==='all'||view==='painel'){
         panel.favorites=db.prepare(catalog+' AND s.id IN (SELECT service_id FROM favorites WHERE user_id=?)').all(id)
@@ -228,6 +242,8 @@ export async function handleApi(request, db, origin, client, env=process.env) {
       return json({ok:true})
     }
     if(method==='POST' && path==='/api/services') {
+      onlyKeys(data,['id','title','description','category','price','days'])
+      rateLimit(db,'services:'+id,client,now,40)
       if(!db.prepare('SELECT 1 FROM professionals WHERE user_id=?').get(id)) fail(403,'Preencha seu perfil profissional.')
       if(!activeCategories().includes(data.category)) fail(400,'Categoria inválida.')
       const values=[field(data,'title',5,100),field(data,'description',20,4000),data.category,integer(data.price,100000000),integer(data.days,365)]
@@ -235,6 +251,44 @@ export async function handleApi(request, db, origin, client, env=process.env) {
         if(!db.prepare("UPDATE services SET title=?,description=?,category=?,price=?,days=? WHERE id=? AND user_id=? AND status='draft' AND id NOT IN (SELECT service_id FROM service_reviews)").run(...values,integer(data.id,2147483647),id).changes) fail(409,'Rascunho indisponível para edição.')
       } else db.prepare('INSERT INTO services(title,description,category,price,days,user_id) VALUES(?,?,?,?,?,?)').run(...values,id)
       return json({ok:true})
+    }
+    if(method==='POST' && path==='/api/service-action') {
+      if(Object.keys(data).some(key=>!['id','action'].includes(key)))fail(400,'Dados inválidos para esta operação.')
+      const service=integer(data.id,2147483647)
+      const action=field(data,'action',4,16)
+      if(!['pause','republish','duplicate','delete'].includes(action))fail(400,'Operação de anúncio inválida.')
+      const key=digest('service-action/'+id+'/'+client)
+      const attempt=db.prepare('INSERT INTO limits VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET count=CASE WHEN expires<=? THEN 1 ELSE count+1 END, expires=CASE WHEN expires<=? THEN excluded.expires ELSE expires END RETURNING count').get(key,now+600000,now,now)
+      if(attempt.count>40)fail(429,'Muitas alterações de anúncio. Aguarde alguns minutos e tente novamente.')
+      const owned=db.prepare('SELECT id,user_id,title,description,category,price,days,status FROM services WHERE id=? AND user_id=?').get(service,id)
+      if(!owned)fail(404,'Anúncio indisponível para esta conta.')
+      if(action==='pause'){
+        transaction(db,()=>{
+          const active=db.prepare("SELECT 1 FROM requests WHERE service=? AND status IN ('requested','awaiting_payment','in_progress','revision_requested','delivered','disputed') LIMIT 1").get(service)
+          if(active)fail(409,'Este anúncio possui uma contratação em andamento. Finalize-a antes de pausar.')
+          const changed=db.prepare("UPDATE services SET status='archived' WHERE id=? AND user_id=? AND status='published'").run(service,id)
+          if(!changed.changes)fail(409,'Somente anúncios publicados podem ser pausados.')
+        })
+        return json({ok:true,status:'archived'})
+      }
+      if(action==='republish'){
+        if(!db.prepare("SELECT 1 FROM professionals WHERE user_id=? AND status='approved'").get(id))fail(403,'Seu perfil profissional precisa estar aprovado para republicar.')
+        const changed=db.prepare("UPDATE services SET status='published' WHERE id=? AND user_id=? AND status='archived'").run(service,id)
+        if(!changed.changes)fail(409,'Somente anúncios pausados podem ser republicados.')
+        return json({ok:true,status:'published'})
+      }
+      if(action==='duplicate'){
+        const copy=db.prepare("INSERT INTO services(user_id,title,description,category,price,days,status) SELECT user_id,title,description,category,price,days,'draft' FROM services WHERE id=? AND user_id=? RETURNING id").get(service,id)
+        if(!copy)fail(404,'Anúncio indisponível para duplicação.')
+        return json({ok:true,id:copy.id,status:'draft'},201)
+      }
+      transaction(db,()=>{
+        const removable=db.prepare("SELECT 1 FROM services WHERE id=? AND user_id=? AND status IN ('draft','archived') AND NOT EXISTS(SELECT 1 FROM service_reviews WHERE service_id=services.id) AND NOT EXISTS(SELECT 1 FROM requests WHERE service=services.id) AND NOT EXISTS(SELECT 1 FROM conversations WHERE service_id=services.id)").get(service,id)
+        if(!removable)fail(409,'Este anúncio está publicado, em análise ou tem conversas/contratações vinculadas.')
+        db.prepare('DELETE FROM favorites WHERE service_id=?').run(service)
+        db.prepare('DELETE FROM services WHERE id=? AND user_id=?').run(service,id)
+      })
+      return json({ok:true,deleted:true})
     }
     if(method==='POST' && path==='/api/favorites') {
       const service=integer(data.id,2147483647)
@@ -245,16 +299,30 @@ export async function handleApi(request, db, origin, client, env=process.env) {
       return json({ok:true})
     }
     if(method==='POST' && path==='/api/tickets') {
+      onlyKeys(data,['subject','body'])
+      rateLimit(db,'tickets:create:'+id,client,now,10)
       const subject=field(data,'subject',4,120), body=field(data,'body',5,4000)
-      transaction(db,()=>{
+      const ticket=transaction(db,()=>{
         const t=db.prepare('INSERT INTO tickets(user_id,subject) VALUES(?,?) RETURNING id').get(id,subject)
         db.prepare('INSERT INTO replies(ticket_id,body) VALUES(?,?)').run(t.id,body)
+        db.prepare("INSERT INTO ticket_events(ticket,actor,action,note) VALUES(?,?,'ticket.created','Cliente abriu um chamado')").run(t.id,id)
+        return t.id
       })
-      return json({ok:true},201)
+      return json({ok:true,ticketId:ticket},201)
     }
     if(method==='POST' && path==='/api/reply') {
-      const result=db.prepare("INSERT INTO replies(ticket_id,body) SELECT id,? FROM tickets WHERE id=? AND user_id=? AND status<>'Encerrado'").run(field(data,'body',1,4000),integer(data.id,2147483647),id)
-      if(!result.changes) fail(404,'Chamado indisponível.')
+      onlyKeys(data,['id','body'])
+      rateLimit(db,'tickets:reply:'+id,client,now,30)
+      const ticket=integer(data.id,2147483647)
+      const body=field(data,'body',1,4000)
+      transaction(db,()=>{
+        const changed=db.prepare("INSERT INTO replies(ticket_id,body) SELECT id,? FROM tickets WHERE id=? AND user_id=? AND status NOT IN ('Encerrado','Resolvido')").run(body,ticket,id)
+        if(!changed.changes)fail(404,'Chamado indisponível ou encerrado.')
+        const claim=db.prepare('SELECT operator FROM ticket_claims WHERE ticket=?').get(ticket)
+        db.prepare("UPDATE tickets SET status=? WHERE id=? AND user_id=?").run(claim?'Em atendimento':'Aberto',ticket,id)
+        if(claim)db.prepare('UPDATE ticket_claims SET last_activity=? WHERE ticket=?').run(Date.now(),ticket)
+        db.prepare("INSERT INTO ticket_events(ticket,actor,action,note) VALUES(?,?,'customer.reply','Cliente enviou uma mensagem')").run(ticket,id)
+      })
       return json({ok:true})
     }
     fail(404,'Recurso indisponível.')

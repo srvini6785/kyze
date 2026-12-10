@@ -21,10 +21,18 @@ const text=(value,min,max,label='campo')=>{
   return clean
 }
 const idValue=value=>{
+  if(typeof value==='string'&&!/^[1-9]\d{0,9}$/.test(value))fail(400,'Identificador inválido.')
+  if(typeof value!=='string'&&typeof value!=='number')fail(400,'Identificador inválido.')
   const id=Number(value)
   if(!Number.isSafeInteger(id)||id<1||id>2147483647)fail(400,'Identificador inválido.')
   return id
 }
+const onlyKeys=(value,allowed)=>{
+  if(Object.keys(value||{}).some(key=>!allowed.includes(key)))fail(400,'Dados inválidos para esta operação.')
+}
+const ticketClaimTtl=24*60*60*1000
+const ticketTimestamp=value=>new Date(value).toISOString().slice(0,19).replace('T',' ')
+const elevatedTicketRoles=new Set(['owner','admin','supervisor'])
 const permissionList=role=>rolePermissions[role]||[]
 const hasPermission=(staff,permission)=>{
   let grants=[]
@@ -241,21 +249,41 @@ if(method==='GET'&&route==='overview'){
   }
   if(method==='GET'&&route==='queue'){
     if(!hasPermission(staff,'moderation.queue'))fail(403,'Você não tem permissão para abrir a fila.')
+    transaction(db,()=>{
+      const stale=db.prepare("SELECT c.ticket FROM ticket_claims c LEFT JOIN staff_members m ON m.user_id=CAST(c.operator AS INTEGER) JOIN tickets t ON t.id=c.ticket WHERE (c.last_activity<=? OR m.state IS NULL OR m.state='revoked') AND t.status NOT IN ('Resolvido','Encerrado')").all(now-ticketClaimTtl)
+      for(const row of stale){
+        const released=db.prepare("DELETE FROM ticket_claims WHERE ticket=? AND (last_activity<=? OR NOT EXISTS(SELECT 1 FROM staff_members WHERE user_id=CAST(ticket_claims.operator AS INTEGER) AND state='active'))").run(row.ticket,now-ticketClaimTtl)
+        if(released.changes){
+          db.prepare("UPDATE tickets SET status='Aberto' WHERE id=? AND status NOT IN ('Resolvido','Encerrado')").run(row.ticket)
+          db.prepare("INSERT INTO ticket_events(ticket,actor,action,note) VALUES(?,NULL,'ticket.auto_release','Atribuição liberada por inatividade')").run(row.ticket)
+        }
+      }
+    })
     const operator=String(user.id)
-    const allTickets=['owner','admin','supervisor'].includes(staff.role)
+    const allTickets=elevatedTicketRoles.has(staff.role)
     const profiles=db.prepare("SELECT p.user_id AS id,u.name,p.bio,p.status FROM professionals p JOIN users u ON u.id=p.user_id WHERE p.status='pending' ORDER BY p.user_id LIMIT 50").all()
     const services=db.prepare("SELECT s.id,s.title,s.description,s.category,s.price,s.days,u.name AS professional,s.user_id FROM service_reviews v JOIN services s ON s.id=v.service_id JOIN users u ON u.id=s.user_id ORDER BY v.submitted LIMIT 50").all()
-    const tickets=db.prepare(`SELECT t.id,t.subject,t.status,u.name AS requester,c.operator AS assignedTo,t.status FROM tickets t JOIN users u ON u.id=t.user_id LEFT JOIN ticket_claims c ON c.ticket=t.id WHERE t.status<>'Encerrado' AND (${allTickets?'1=1':'c.operator IS NULL OR c.operator=?'}) ORDER BY t.id LIMIT 50`).all(...(allTickets?[]:[operator]))
+    const ticketScope=allTickets?'1=1':'(c.operator IS NULL OR c.operator=?)'
+    const queueSql="SELECT t.id,t.subject,t.status,t.priority,t.created,t.user_id AS customerId,u.name AS requester,u.email AS requesterEmail,c.operator AS assignedTo,assigned.name AS assignedName,c.claimed_at AS claimedAt,c.last_activity AS lastActivity,(SELECT count(*) FROM replies r WHERE r.ticket_id=t.id) AS replyCount FROM tickets t JOIN users u ON u.id=t.user_id LEFT JOIN ticket_claims c ON c.ticket=t.id LEFT JOIN users assigned ON assigned.id=CAST(c.operator AS INTEGER) WHERE "+ticketScope+" ORDER BY CASE t.status WHEN 'Aberto' THEN 0 WHEN 'Em atendimento' THEN 1 WHEN 'Aguardando cliente' THEN 2 WHEN 'Resolvido' THEN 3 ELSE 4 END, t.created DESC,t.id DESC LIMIT 100"
+    const tickets=db.prepare(queueSql).all(...(allTickets?[]:[operator]))
+    const ticketCounts=db.prepare("SELECT status,count(*) AS count FROM tickets GROUP BY status").all()
     const disputes=db.prepare("SELECT r.id,r.title,r.status,r.payment,r.price,r.created,b.name AS buyer,s.name AS professional FROM requests r JOIN users b ON b.id=r.buyer JOIN users s ON s.id=r.seller WHERE r.status='disputed' ORDER BY r.id LIMIT 50").all()
-    return {body:{profiles,services,tickets,disputes}}
+    return {body:{profiles,services,tickets,ticketCounts,disputes}}
+  }
+  if(method==='GET'&&route==='operators'){
+    if(!hasPermission(staff,'moderation.tickets.claim'))fail(403,'Você não tem permissão para transferir chamados.')
+    return {body:{operators:db.prepare("SELECT m.user_id AS id,u.name,m.role FROM staff_members m JOIN users u ON u.id=m.user_id WHERE m.state='active' AND m.user_id<>? AND instr(m.permissions,'moderation.tickets.claim')>0 ORDER BY u.name").all(user.id)}}
   }
   if(method==='GET'&&route==='ticket'){
     if(!hasPermission(staff,'moderation.tickets.read'))fail(403,'Você não tem permissão para ler chamados.')
     const ticket=idValue(new URL(request.url).searchParams.get('id'))
-    const claim=db.prepare("SELECT c.operator,t.user_id,t.subject,t.status FROM ticket_claims c JOIN tickets t ON t.id=c.ticket WHERE c.ticket=?").get(ticket)
-    if(!claim||(claim.operator!==String(user.id)&&staff.role==='moderator'))fail(404,'Chamado indisponível para este acesso.')
-    transaction(db,()=>audit(db,user.id,claim.user_id,'ticket.read',String(ticket),'Leitura de chamado atribuída'))
-    return {body:{id:ticket,subject:claim.subject,status:claim.status,replies:db.prepare("SELECT r.id,r.body,r.created,CASE WHEN tr.staff_user IS NULL THEN customer.name ELSE staff_user.name END AS author,EXISTS(SELECT 1 FROM staff_replies s WHERE s.reply=r.id) AS staff FROM replies r JOIN tickets t ON t.id=r.ticket_id JOIN users customer ON customer.id=t.user_id LEFT JOIN team_reply_authors tr ON tr.reply=r.id LEFT JOIN users staff_user ON staff_user.id=tr.staff_user WHERE r.ticket_id=? ORDER BY r.id").all(ticket)}}
+    const row=db.prepare("SELECT t.id,t.user_id AS customerId,t.subject,t.status,t.priority,t.created,c.operator AS assignedTo,c.claimed_at AS claimedAt,c.last_activity AS lastActivity,u.name AS customerName,u.email AS customerEmail,operator.name AS assignedName FROM tickets t JOIN users u ON u.id=t.user_id LEFT JOIN ticket_claims c ON c.ticket=t.id LEFT JOIN users operator ON operator.id=CAST(c.operator AS INTEGER) WHERE t.id=?").get(ticket)
+    if(!row)fail(404,'Chamado indisponível.')
+    if(row.assignedTo&&row.assignedTo!==String(user.id)&&!elevatedTicketRoles.has(staff.role))fail(404,'Chamado indisponível para este acesso.')
+    const replies=db.prepare("SELECT r.id,r.body,r.created,CASE WHEN tr.staff_user IS NULL THEN customer.name ELSE staff_user.name END AS author,EXISTS(SELECT 1 FROM staff_replies s WHERE s.reply=r.id) AS staff FROM replies r JOIN tickets t ON t.id=r.ticket_id JOIN users customer ON customer.id=t.user_id LEFT JOIN team_reply_authors tr ON tr.reply=r.id LEFT JOIN users staff_user ON staff_user.id=tr.staff_user WHERE r.ticket_id=? ORDER BY r.id").all(ticket)
+    const notes=db.prepare("SELECT n.id,n.body,n.created,u.name AS author FROM ticket_internal_notes n JOIN users u ON u.id=n.staff_user WHERE n.ticket=? ORDER BY n.id").all(ticket)
+    const events=db.prepare("SELECT e.id,e.action,e.note,e.created,e.actor,u.name AS author FROM ticket_events e LEFT JOIN users u ON u.id=e.actor WHERE e.ticket=? ORDER BY e.id").all(ticket)
+    return {body:{...row,customer:{id:row.customerId,name:row.customerName,email:row.customerEmail},assignee:row.assignedTo?{id:Number(row.assignedTo),name:row.assignedName,claimedAt:row.claimedAt}:null,replies,notes,events}}
   }
   if(method==='GET'&&route==='categories'){
     if(!hasPermission(staff,'admin.categories.manage'))fail(403,'Você não tem permissão para gerenciar categorias.')
@@ -370,48 +398,122 @@ if(method==='GET'&&route==='overview'){
         if(!profile||!db.prepare("SELECT 1 FROM kyc_refs WHERE professional=?").get(pending.user_id))fail(409,'O perfil ainda não tem aprovação e referência de verificação.')
         db.prepare("UPDATE services SET status='published' WHERE id=? AND status='draft'").run(service)
       }
+      db.prepare("INSERT INTO service_review_state(service_id,professional,state,note,updated) VALUES(?,?,?, ?,CURRENT_TIMESTAMP) ON CONFLICT(service_id) DO UPDATE SET professional=excluded.professional,state=excluded.state,note=excluded.note,updated=CURRENT_TIMESTAMP").run(service,pending.user_id,decision==='publish'?'published':'rejected',reason)
       db.prepare('DELETE FROM service_reviews WHERE service_id=?').run(service)
       audit(db,user.id,pending.user_id,'service.'+decision,String(service),reason)
     })
     return {body:{ok:true}}
   }
-  if(method==='POST'&&route==='tickets/claim'){
-    if(!hasPermission(staff,'moderation.tickets.claim'))fail(403,'Você não tem permissão para assumir chamados.')
+  if(method==='POST'&&route.startsWith('tickets/')){
+    const action=route.slice('tickets/'.length)
+    const permissions={
+      claim:'moderation.tickets.claim',reply:'moderation.tickets.reply',note:'moderation.tickets.reply',
+      release:'moderation.tickets.claim',transfer:'moderation.tickets.claim',resolve:'moderation.tickets.close',close:'moderation.tickets.close'
+    }
+    if(!Object.hasOwn(permissions,action))return null
+    if(!hasPermission(staff,permissions[action]))fail(403,'Você não tem permissão para esta ação.')
+    const allowed={
+      claim:['ticketId'],reply:['ticketId','body'],note:['ticketId','body'],
+      release:['ticketId','reason'],transfer:['ticketId','targetUserId','reason'],
+      resolve:['ticketId','reason'],close:['ticketId','reason']
+    }[action]
+    onlyKeys(data,allowed)
     const ticket=idValue(data.ticketId)
-    transaction(db,()=>{
-      const claimed=db.prepare("INSERT INTO ticket_claims(ticket,operator) SELECT id,? FROM tickets WHERE id=? AND status<>'Encerrado' ON CONFLICT(ticket) DO NOTHING").run(String(user.id),ticket)
-      if(!claimed.changes)fail(409,'Este chamado já foi assumido ou encerrado.')
-      db.prepare("UPDATE tickets SET status='Em atendimento' WHERE id=? AND status<>'Encerrado'").run(ticket)
-      audit(db,user.id,null,'ticket.claim',String(ticket),'Chamado assumido pela fila')
-    })
-    return {body:{ok:true}}
-  }
-  if(method==='POST'&&route==='tickets/reply'){
-    if(!hasPermission(staff,'moderation.tickets.reply'))fail(403,'Você não tem permissão para responder chamados.')
-    const ticket=idValue(data.ticketId)
-    const body=text(data.body,1,4000,'resposta')
-    transaction(db,()=>{
-      const claim=db.prepare("SELECT 1 FROM ticket_claims c JOIN tickets t ON t.id=c.ticket WHERE c.ticket=? AND c.operator=? AND t.status<>'Encerrado'").get(ticket,String(user.id))
-      if(!claim)fail(409,'Assuma o chamado antes de responder.')
-      const reply=db.prepare('INSERT INTO replies(ticket_id,body) VALUES(?,?) RETURNING id').get(ticket,body)
-      db.prepare('INSERT INTO staff_replies(reply) VALUES(?)').run(reply.id)
-      db.prepare('INSERT INTO team_reply_authors(reply,staff_user) VALUES(?,?)').run(reply.id,user.id)
-      audit(db,user.id,null,'ticket.reply',String(ticket),'Resposta enviada ao cliente')
-    })
-    return {body:{ok:true}}
-  }
-  if(method==='POST'&&route==='tickets/close'){
-    if(!hasPermission(staff,'moderation.tickets.close'))fail(403,'Você não tem permissão para encerrar chamados.')
-    const ticket=idValue(data.ticketId)
-    const reason=text(data.reason,3,300,'motivo do encerramento')
-    transaction(db,()=>{
-      const closed=db.prepare("UPDATE tickets SET status='Encerrado' WHERE id=? AND status<>'Encerrado' AND id IN (SELECT ticket FROM ticket_claims WHERE operator=?)").run(ticket,String(user.id))
-      if(!closed.changes)fail(409,'Só é possível encerrar um chamado assumido por você.')
-      audit(db,user.id,null,'ticket.close',String(ticket),reason)
-    })
-    return {body:{ok:true}}
-  }
-  if(method==='POST'&&route==='disputes/resume'){
+    if(action==='claim'){
+      const result=transaction(db,()=>{
+        const target=db.prepare('SELECT id,user_id,status FROM tickets WHERE id=?').get(ticket)
+        if(!target)return {status:404,body:{error:'Chamado indisponível.'}}
+        const timestamp=ticketTimestamp(now)
+        const inserted=db.prepare("INSERT INTO ticket_claims(ticket,operator,claimed_at,last_activity) SELECT id,?,?,? FROM tickets WHERE id=? AND status='Aberto' AND NOT EXISTS(SELECT 1 FROM ticket_claims WHERE ticket=tickets.id) ON CONFLICT(ticket) DO NOTHING").run(String(user.id),timestamp,now,ticket)
+        if(inserted.changes){
+          const changed=db.prepare("UPDATE tickets SET status='Em atendimento' WHERE id=? AND status='Aberto'").run(ticket)
+          if(!changed.changes)fail(409,'Este chamado mudou de estado. Atualize a fila e tente novamente.')
+          db.prepare("INSERT INTO ticket_events(ticket,actor,action,note) VALUES(?,?,'ticket.claim','Chamado assumido pela fila')").run(ticket,user.id)
+          audit(db,user.id,target.user_id,'ticket.claim',String(ticket),'Chamado assumido pela fila')
+          return {body:{ok:true,ticketId:ticket,assignedTo:{id:user.id,name:user.name},claimedAt:timestamp,status:'Em atendimento'}}
+        }
+        const current=db.prepare("SELECT t.status,c.operator,c.claimed_at,u.name AS assignedName FROM tickets t LEFT JOIN ticket_claims c ON c.ticket=t.id LEFT JOIN users u ON u.id=CAST(c.operator AS INTEGER) WHERE t.id=?").get(ticket)
+        if(current.operator===String(user.id))return {body:{ok:true,ticketId:ticket,assignedTo:{id:user.id,name:user.name},claimedAt:current.claimed_at,status:current.status,idempotent:true}}
+        if(current.operator)return {status:409,body:{error:'Este chamado já foi assumido por '+(current.assignedName||'outro atendente')+'.',assignedTo:{id:Number(current.operator),name:current.assignedName||'Atendente'},claimedAt:current.claimed_at,status:current.status}}
+        return {status:409,body:{error:'Este chamado não está mais disponível para assumir.',status:current.status}}
+      })
+      return result.status?result:{body:result.body}
+    }
+    const current=db.prepare("SELECT t.user_id,t.status,t.subject,c.operator,c.claimed_at FROM tickets t LEFT JOIN ticket_claims c ON c.ticket=t.id WHERE t.id=?").get(ticket)
+    if(!current)fail(404,'Chamado indisponível.')
+    const own=current.operator===String(user.id)
+    if(!own&&!elevatedTicketRoles.has(staff.role))fail(403,'Assuma o chamado antes de realizar esta ação.')
+    if(!current.operator&&action!=='claim')fail(409,'Assuma o chamado antes de realizar esta ação.')
+    if((action==='reply'||action==='note')&&!own)fail(403,'Somente o atendente responsável pode responder ou adicionar notas internas. Transfira o chamado primeiro.')
+    if(['Encerrado','Resolvido'].includes(current.status)&&!['close'].includes(action))fail(409,'Este chamado já foi finalizado.')
+    if(action==='reply'){
+      const body=text(data.body,1,4000,'resposta')
+      transaction(db,()=>{
+        const inserted=db.prepare("INSERT INTO replies(ticket_id,body) SELECT id,? FROM tickets WHERE id=? AND status NOT IN ('Encerrado','Resolvido') AND id IN (SELECT ticket FROM ticket_claims WHERE operator=?) RETURNING id").get(body,ticket,String(user.id))
+
+        if(!inserted)fail(409,'O chamado não está mais atribuído a você ou já foi finalizado.')
+        const replyId=inserted.id
+        db.prepare('INSERT INTO staff_replies(reply) VALUES(?)').run(replyId)
+        db.prepare('INSERT INTO team_reply_authors(reply,staff_user) VALUES(?,?)').run(replyId,user.id)
+        db.prepare("UPDATE tickets SET status='Aguardando cliente' WHERE id=?").run(ticket)
+        db.prepare('UPDATE ticket_claims SET last_activity=? WHERE ticket=?').run(now,ticket)
+        db.prepare("INSERT INTO ticket_events(ticket,actor,action,note) VALUES(?,?,'ticket.reply','Equipe respondeu ao cliente')").run(ticket,user.id)
+        audit(db,user.id,current.user_id,'ticket.reply',String(ticket),'Resposta enviada ao cliente')
+      })
+      return {body:{ok:true,status:'Aguardando cliente'}}
+    }
+    if(action==='note'){
+      const body=text(data.body,1,4000,'nota interna')
+      transaction(db,()=>{
+        db.prepare('INSERT INTO ticket_internal_notes(ticket,staff_user,body) VALUES(?,?,?)').run(ticket,user.id,body)
+        db.prepare('UPDATE ticket_claims SET last_activity=? WHERE ticket=?').run(now,ticket)
+        db.prepare("INSERT INTO ticket_events(ticket,actor,action,note) VALUES(?,?,'ticket.note','Nota interna adicionada')").run(ticket,user.id)
+        audit(db,user.id,current.user_id,'ticket.note',String(ticket),'Nota interna registrada')
+      })
+      return {body:{ok:true}}
+    }
+    if(action==='release'){
+      const reason=text(data.reason||'Devolvido à fila',3,300,'motivo')
+      transaction(db,()=>{
+        const changed=db.prepare('DELETE FROM ticket_claims WHERE ticket=? AND operator=?').run(ticket,current.operator)
+        if(!changed.changes)fail(409,'O chamado não está mais atribuído a você.')
+        db.prepare("UPDATE tickets SET status='Aberto' WHERE id=? AND status NOT IN ('Resolvido','Encerrado')").run(ticket)
+        db.prepare("INSERT INTO ticket_events(ticket,actor,action,note) VALUES(?,?,'ticket.release',?)").run(ticket,user.id,reason)
+        audit(db,user.id,current.user_id,'ticket.release',String(ticket),reason)
+      })
+      return {body:{ok:true,status:'Aberto'}}
+    }
+    if(action==='transfer'){
+      const target=idValue(data.targetUserId)
+      const reason=text(data.reason,3,300,'motivo da transferência')
+      const recipient=db.prepare("SELECT m.user_id,u.name FROM staff_members m JOIN users u ON u.id=m.user_id WHERE m.user_id=? AND m.state='active' AND instr(m.permissions,'moderation.tickets.claim')>0").get(target)
+      if(!recipient)fail(404,'Atendente indisponível para transferência.')
+      if(target===user.id)fail(400,'Selecione outro atendente.')
+      transaction(db,()=>{
+        const changed=db.prepare("UPDATE ticket_claims SET operator=?,claimed_at=?,last_activity=? WHERE ticket=? AND operator=?").run(String(target),ticketTimestamp(now),now,ticket,current.operator)
+        if(!changed.changes)fail(409,'A atribuição mudou. Atualize o chamado.')
+        db.prepare("UPDATE tickets SET status='Em atendimento' WHERE id=? AND status NOT IN ('Resolvido','Encerrado')").run(ticket)
+        db.prepare("INSERT INTO ticket_events(ticket,actor,action,note) VALUES(?,?,'ticket.transfer',?)").run(ticket,user.id,reason)
+        audit(db,user.id,target,'ticket.transfer',String(ticket),reason)
+      })
+      return {body:{ok:true,status:'Em atendimento',assignedTo:{id:target,name:recipient.name}}}
+    }
+    if(action==='resolve'||action==='close'){
+      const reason=text(data.reason,3,300,'motivo')
+      const next=action==='resolve'?'Resolvido':'Encerrado'
+      transaction(db,()=>{
+        const changed=db.prepare("UPDATE tickets SET status=? WHERE id=? AND status NOT IN ('Encerrado','Resolvido') AND id IN (SELECT ticket FROM ticket_claims WHERE operator=?)").run(next,ticket,String(user.id))
+        if(!changed.changes&&!elevatedTicketRoles.has(staff.role))fail(409,'O chamado não está mais atribuído a você ou já foi finalizado.')
+        if(!changed.changes){
+          const elevated=db.prepare("UPDATE tickets SET status=? WHERE id=? AND status NOT IN ('Encerrado','Resolvido') AND EXISTS(SELECT 1 FROM ticket_claims WHERE ticket=?)").run(next,ticket,ticket)
+          if(!elevated.changes)fail(409,'Este chamado já foi finalizado ou está sem atendente.')
+        }
+        db.prepare("INSERT INTO ticket_events(ticket,actor,action,note) VALUES(?,?,?,?)").run(ticket,user.id,'ticket.'+action,reason)
+        audit(db,user.id,current.user_id,'ticket.'+action,String(ticket),reason)
+      })
+      return {body:{ok:true,status:next}}
+    }
+  }  if(method==='POST'&&route==='disputes/resume'){
     if(!hasPermission(staff,'moderation.disputes.resume'))fail(403,'Você não tem permissão para retomar pedidos mediados.')
     const requestId=idValue(data.requestId)
     const reason=text(data.reason,8,4000,'justificativa da decisão')

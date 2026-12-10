@@ -23,8 +23,22 @@ export function installSchema(db) {
     CREATE INDEX IF NOT EXISTS conversations_buyer ON conversations(buyer,id);
     CREATE INDEX IF NOT EXISTS conversations_seller ON conversations(seller,id);
     CREATE TABLE IF NOT EXISTS service_reviews(service_id INTEGER PRIMARY KEY REFERENCES services, submitted TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE IF NOT EXISTS service_review_state(service_id INTEGER PRIMARY KEY REFERENCES services, professional INTEGER NOT NULL REFERENCES users, state TEXT NOT NULL CHECK(state IN ('pending','published','rejected')), note TEXT NOT NULL DEFAULT '', updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE IF NOT EXISTS operations(id INTEGER PRIMARY KEY, action TEXT NOT NULL, target INTEGER NOT NULL, reason TEXT NOT NULL, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE IF NOT EXISTS ticket_claims(ticket INTEGER PRIMARY KEY REFERENCES tickets, operator TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS ticket_internal_notes(
+      id INTEGER PRIMARY KEY, ticket INTEGER NOT NULL REFERENCES tickets,
+      staff_user INTEGER NOT NULL REFERENCES users(id), body TEXT NOT NULL,
+      created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS ticket_internal_notes_thread ON ticket_internal_notes(ticket,id);
+    CREATE TABLE IF NOT EXISTS ticket_events(
+      id INTEGER PRIMARY KEY, ticket INTEGER NOT NULL REFERENCES tickets,
+      actor INTEGER REFERENCES users(id), action TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
+      created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS ticket_events_thread ON ticket_events(ticket,id);
+    CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE IF NOT EXISTS staff_replies(reply INTEGER PRIMARY KEY REFERENCES replies);
     CREATE TABLE IF NOT EXISTS team_reply_authors(reply INTEGER PRIMARY KEY REFERENCES replies, staff_user INTEGER NOT NULL REFERENCES users(id));
     CREATE TABLE IF NOT EXISTS kyc_refs(professional INTEGER PRIMARY KEY REFERENCES professionals(user_id), reference TEXT NOT NULL);
@@ -110,6 +124,26 @@ export function installSchema(db) {
     CREATE TRIGGER IF NOT EXISTS journal_no_update BEFORE UPDATE ON journal BEGIN SELECT RAISE(ABORT,'immutable'); END;
     CREATE TRIGGER IF NOT EXISTS journal_no_delete BEFORE DELETE ON journal BEGIN SELECT RAISE(ABORT,'immutable'); END;
   `)
+  const migration=db.prepare('SELECT 1 AS applied FROM schema_migrations WHERE version=?').get(1)
+  if(!migration){
+    const upgrade=()=>{
+      db.exec("ALTER TABLE tickets ADD COLUMN created TEXT NOT NULL DEFAULT ''")
+      db.exec("ALTER TABLE tickets ADD COLUMN priority TEXT NOT NULL DEFAULT 'normal'")
+      db.exec("ALTER TABLE ticket_claims ADD COLUMN claimed_at TEXT NOT NULL DEFAULT ''")
+      db.exec('ALTER TABLE ticket_claims ADD COLUMN last_activity INTEGER NOT NULL DEFAULT 0')
+      db.prepare("UPDATE tickets SET created=CURRENT_TIMESTAMP WHERE created=''").run()
+      db.prepare("UPDATE ticket_claims SET claimed_at=CURRENT_TIMESTAMP WHERE claimed_at=''").run()
+      db.prepare('UPDATE ticket_claims SET last_activity=? WHERE last_activity=0').run(Date.now())
+      db.exec('CREATE INDEX IF NOT EXISTS tickets_queue ON tickets(status,created,id)')
+      db.exec('CREATE INDEX IF NOT EXISTS ticket_claims_activity ON ticket_claims(last_activity)')
+      db.prepare('INSERT INTO schema_migrations(version) VALUES(?)').run(1)
+    }
+    if(db.transactionSync)db.transactionSync(upgrade)
+    else{
+      db.exec('BEGIN IMMEDIATE')
+      try{upgrade();db.exec('COMMIT')}catch(error){db.exec('ROLLBACK');throw error}
+    }
+  }
   const addCategory = db.prepare('INSERT OR IGNORE INTO category_catalog(name,sort_order,active) VALUES(?,?,1)')
   categories.forEach((name,index)=>addCategory.run(name,index))
 }
