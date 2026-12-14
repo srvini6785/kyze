@@ -150,12 +150,13 @@ Os [tokens CSS](../web/style.css) usam HSB com matiz em graus e saturação e br
 | Variável | Cálculo H, S e B | HEX |
 |---|---|---|
 | `--primary` | 245°, 75%, 70% | #382DB3 |
-| `--action` | 245° − 137,5° = 107,5°, 75%, 95% | #62F23D |
+| `--action` | 245° − 40° = 205°, 50%, 100% | #80CAFF |
+| `--action-hover` | 205°, 37%, 100% | #A1D8FF |
 | `--tint` | 245°, 61,8%, 81% | #5A4FCF |
 | `--deep` | 245°, 75%, 70% × 0,382 = 26,74% | #151144 |
-| `--link` no claro | 107,5°, 75%, brilho ajustado para 38% | #276118 |
+| `--link` no claro | 205°, 84%, 54% | #165A8A |
 
-O verde original tem contraste de 1,47 para 1 sobre branco. O ajuste dos links no tema claro elevou a relação para 7,48. A relação entre verde e índigo escuro é 11,95. Branco sobre a cor principal alcança 9,57 e sobre o tom claro, 6,08. A aba ativa de Pedidos usava branco sobre lavanda no modo escuro, com relação de 1,76. Agora usa branco sobre o índigo principal. Os tokens de texto secundário têm relação mínima de 6,24 sobre os neutros testados.
+O azul-céu acompanha a cor do símbolo da Kyze. O contraste com o índigo escuro é de 9,88 para 1 nos botões e sobe para 11,53 ao passar o mouse. Como o azul-céu alcança apenas 1,78 sobre branco, os links no tema claro usam um azul mais escuro, com contraste de 7,33. Branco sobre a cor principal alcança 9,57 e sobre o tom claro, 6,08. Os tokens de texto secundário têm relação mínima de 6,24 sobre os neutros testados.
 
 A escala de espaçamento usa 4, 8, 12, 16, 24, 32 e 48 px. Os raios principais são de 12 e 22 px. A família sem serifa usa fontes disponíveis no dispositivo. O destaque do título usa Georgia. Não há download de fontes. A navegação responde em 240 ms e respeita a preferência de redução de movimento.
 

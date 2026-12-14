@@ -15,7 +15,7 @@ function luminance(hex){
     .reduce((sum,c,i)=>sum+c*[.2126,.7152,.0722][i],0)
 }
 test('paleta HSB e pares de texto com contraste de pelo menos 4,5',()=>{
-  const tokens={primary:hsb(245,.75,.7),action:hsb(245-137.5,.75,.95),tint:hsb(245,.618,.81),deep:hsb(245,.75,.7*.382)}
+  const tokens={primary:hsb(245,.75,.7),action:hsb(205,.5,1),'action-hover':hsb(205,.37,1),tint:hsb(245,.618,.81),deep:hsb(245,.75,.7*.382)}
   for(const [name,color] of Object.entries(tokens))assert.ok(css.includes('--'+name+':#'+color))
   function check(inks,surfaces){
     for(const ink of inks)for(const bg of surfaces){
@@ -25,7 +25,10 @@ test('paleta HSB e pares de texto com contraste de pelo menos 4,5',()=>{
     }
   }
   check(['ffffff'],[tokens.tint,tokens.primary,tokens.deep])
-  check([tokens.deep],[tokens.action,'8efa70'])
-  check(['191632','575372','276118','a1123b','784200',tokens.primary],['ffffff','f6f6fc','eeecfa'])
+  const lightLink=hsb(205,.84,.54)
+  assert.ok(css.includes('--link:light-dark(#'+lightLink+',var(--action))'))
+  check([tokens.deep],[tokens.action,tokens['action-hover']])
+  check([tokens.action],[tokens.primary])
+  check(['191632','575372',lightLink,'a1123b','784200',tokens.primary],['ffffff','f6f6fc','eeecfa'])
   check(['f8f7ff','c4c1e2','ffafbf','ffce75','c1bcff','d2ceff',tokens.action],['0e0c24','1b183c','28244b',tokens.deep])
 })

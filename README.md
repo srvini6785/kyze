@@ -64,6 +64,6 @@ A validação local não substitui a homologação no ambiente Stripe da platafo
 
 ## Interface e experiência
 
-A identidade visual combina a paleta índigo e verde com o símbolo e a arte metálica da Kyze. O hero usa camadas CSS 3D e reage ao mouse e ao toque, sem WebGL ou dependências adicionais. O movimento pausa fora da área visível, é removido ao navegar e fica estático quando o sistema pede movimento reduzido; no toque, o tilt acontece enquanto a pessoa pressiona a cena.
+A identidade visual combina a paleta de índigo e azul-céu com o símbolo e a arte metálica da Kyze. O hero usa camadas CSS 3D e reage ao mouse e ao toque, sem WebGL ou dependências adicionais. O movimento pausa fora da área visível, é removido ao navegar e fica estático quando o sistema pede movimento reduzido; no toque, o tilt acontece enquanto a pessoa pressiona a cena.
 
 Para conferir localmente, use Node 24.15 ou superior e execute `node src/server.js`; abra `http://127.0.0.1:3000`. Rode `npm test` para a suíte existente. No navegador, confira a página em 320, 375, 768, 1440 e 3840 px de largura, navegue por teclado e ative **Reduzir movimento** nas configurações de acessibilidade do sistema. Teste também os temas claro, escuro e sistema. No deploy Cloudflare, rode `npx wrangler dev`.
