@@ -48,21 +48,21 @@ const transitions = {
   complete:{from:['delivered'],who:'buyer',to:'completed',paid:true},
   dispute:{from:['in_progress','delivered','revision_requested'],who:'either',to:'disputed',paid:true}
 }
-export function changeRequest(db,actor,id,action,note,acceptedShare) {
+export function changeRequest(db,actor,id,action,note,acceptedShare,config={}) {
   return transaction(db,()=>{
     const r=db.prepare('SELECT * FROM requests WHERE id=? AND (buyer=? OR seller=?)').get(id,actor,actor)
     if(!r)reject(404,'Pedido indisponível.')
     const rule=Object.hasOwn(transitions,action)?transitions[action]:null
     if(!rule || (rule.who!=='either' && r[rule.who]!==actor))reject(403,'Ação indisponível para sua conta.')
     if(!rule.from.includes(r.status) || (rule.paid && r.payment!=='paid') || (!rule.paid && r.payment!=='pending'))reject(409,'A situação deste pedido mudou.')
-    if(action==='cancel' && db.prepare("SELECT 1 FROM checkout_attempts WHERE request=? AND state NOT IN ('expired','rejected')").get(id))reject(409,'A cobrança está aberta. Aguarde o encerramento no Asaas ou contate o atendimento.')
+    if(action==='cancel' && db.prepare("SELECT 1 FROM checkout_attempts WHERE request=? AND state NOT IN ('expired','rejected')").get(id))reject(409,'A cobrança está aberta. Aguarde o encerramento na Stripe ou contate o atendimento.')
     if(action==='accept' && !db.prepare("SELECT 1 FROM professionals WHERE user_id=? AND status='approved'").get(actor))reject(403,'Perfil indisponível para aceitar pedidos.')
     if(action==='accept'){
-      const wallet=db.prepare('SELECT wallet FROM seller_wallets WHERE seller=?').get(actor)
-      const share=Number(process.env.SELLER_SHARE_BPS)
-      if(!wallet||!['production','sandbox'].includes(process.env.ASAAS_ENV)||!Number.isInteger(share)||share<1||share>10000)reject(409,'O recebimento precisa ser configurado pela equipe Kyze.')
+      const wallet=db.prepare('SELECT account FROM stripe_accounts WHERE seller=? AND mode=? AND active=1').get(actor,config.mode||'')
+      const share=config.share
+      if(!wallet||!config.enabled||!Number.isInteger(share)||share<1||share>10000)reject(409,'O recebimento precisa ser configurado pela equipe Kyze.')
       if(share!==acceptedShare)reject(409,'As condições comerciais mudaram. Atualize o pedido.')
-      db.prepare('INSERT INTO order_terms VALUES(?,?,?,?)').run(id,wallet.wallet,share,process.env.ASAAS_ENV)
+      db.prepare('INSERT INTO order_terms VALUES(?,?,?,?)').run(id,wallet.account,share,config.mode)
     }
     db.prepare('UPDATE requests SET status=? WHERE id=?').run(rule.to,id)
     db.prepare('INSERT INTO request_events(request,actor,status,note) VALUES(?,?,?,?)').run(id,actor,rule.to,note)

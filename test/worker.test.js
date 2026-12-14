@@ -96,7 +96,16 @@ test('painéis de equipe aplicam RBAC, vínculo de conta, convites e exclusivida
     return call(path,{method:'POST',headers:{'Content-Type':'application/json',Origin:origin,Cookie:member.cookie},body:JSON.stringify(body)})
   }
 
-  const moderatorAccount=await account('Moderadora Kyze','mod@example.test')
+  function concurrentStaff(index){
+    const id=db.prepare('INSERT INTO users(name,email,password) VALUES(?,?,?) RETURNING id').get('Atendente concorrente '+index,'race-'+index+'@example.test','test-only-password').id
+    const raw=randomBytes(32).toString('hex')
+    const userToken=createHash('sha256').update(raw).digest('hex')
+    const teamRaw=randomBytes(32).toString('hex')
+    db.prepare('INSERT INTO sessions(token,user_id,expires) VALUES(?,?,?)').run(userToken,id,Date.now()+3600000)
+    db.prepare("INSERT INTO staff_members(user_id,role,permissions,state) VALUES(?,'moderator',?,'active')").run(id,JSON.stringify(permissionList('moderator')))
+    db.prepare('INSERT INTO team_sessions(token_hash,user_id,auth_token,expires) VALUES(?,?,?,?)').run(staffDigest(teamRaw),id,userToken,Date.now()+900000)
+    return {id,cookie:'kyze='+raw+'; kyze_staff='+teamRaw}
+  }  const moderatorAccount=await account('Moderadora Kyze','mod@example.test')
   const adminAccount=await account('Admin Kyze','admin@example.test')
   const invitedAccount=await account('Nova profissional','invite@example.test')
   const moderator=addStaff(moderatorAccount,'moderator')
@@ -189,14 +198,18 @@ test('painéis de equipe aplicam RBAC, vínculo de conta, convites e exclusivida
   assert.equal((await post('/api/team/tickets/close',{ticketId:1,reason:'Atendimento finalizado'},admin)).status,409)
 
   db.prepare("INSERT INTO tickets(user_id,subject) VALUES(?,'Disputa simultânea')").run(invitedAccount.id)
-  const raced=await Promise.all([
-    post('/api/team/tickets/claim',{ticketId:2},moderator),
-    post('/api/team/tickets/claim',{ticketId:2},admin)
-  ])
-  assert.deepEqual(raced.map(response=>response.status).sort(),[200,409])
+  const contenders=[moderator,admin,...Array.from({length:23},(_,index)=>concurrentStaff(index+1))]
+  const raced=await Promise.all(contenders.map(member=>post('/api/team/tickets/claim',{ticketId:2},member)))
+  const raceStatuses=raced.map(response=>response.status).sort()
+  assert.equal(raceStatuses.filter(status=>status===200).length,1)
+  assert.equal(raceStatuses.filter(status=>status===409).length,24)
+  const raceBodies=await Promise.all(raced.map(response=>response.json()))
+  assert.ok(raceBodies.filter(body=>body.error).every(body=>/assumido por/.test(body.error)&&body.assignedTo?.name&&body.claimedAt))
   assert.equal(db.prepare('SELECT count(*) AS n FROM ticket_claims WHERE ticket=2').get().n,1)
   db.prepare('UPDATE ticket_claims SET last_activity=? WHERE ticket=2').run(Date.now()-25*60*60*1000)
-  assert.equal((await call('/api/team/queue',{headers:{Cookie:moderator.cookie}})).status,200)
+  const scheduled=[]
+  worker.scheduled({scheduledTime:Date.now()},env,{waitUntil:promise=>scheduled.push(promise)})
+  await Promise.all(scheduled)
   assert.equal(db.prepare('SELECT count(*) AS n FROM ticket_claims WHERE ticket=2').get().n,0)
   assert.equal(db.prepare('SELECT status FROM tickets WHERE id=2').get().status,'Aberto')
   assert.equal(db.prepare("SELECT count(*) AS n FROM ticket_events WHERE ticket=2 AND action='ticket.auto_release'").get().n,1)

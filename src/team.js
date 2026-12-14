@@ -1,3 +1,4 @@
+import {finances,paySeller} from './stripe.js'
 import {createHash,randomBytes,timingSafeEqual} from 'node:crypto'
 import {Buffer} from 'node:buffer'
 import {transaction} from './requests.js'
@@ -32,13 +33,29 @@ const onlyKeys=(value,allowed)=>{
 }
 const ticketClaimTtl=24*60*60*1000
 const ticketTimestamp=value=>new Date(value).toISOString().slice(0,19).replace('T',' ')
+export function releaseStaleTicketClaims(db,now=Date.now()){
+  return transaction(db,()=>{
+    const stale=db.prepare("SELECT c.ticket,t.user_id,c.operator FROM ticket_claims c JOIN tickets t ON t.id=c.ticket LEFT JOIN staff_members m ON m.user_id=CAST(c.operator AS INTEGER) WHERE (c.last_activity<=? OR m.state IS NULL OR m.state='revoked') AND t.status NOT IN ('Resolvido','Encerrado')").all(now-ticketClaimTtl)
+    let released=0
+    for(const row of stale){
+      const changed=db.prepare("DELETE FROM ticket_claims WHERE ticket=? AND (last_activity<=? OR NOT EXISTS(SELECT 1 FROM staff_members WHERE user_id=CAST(ticket_claims.operator AS INTEGER) AND state='active'))").run(row.ticket,now-ticketClaimTtl)
+      if(!changed.changes)continue
+      db.prepare("UPDATE tickets SET status='Aberto' WHERE id=? AND status NOT IN ('Resolvido','Encerrado')").run(row.ticket)
+      db.prepare("INSERT INTO ticket_events(ticket,actor,action,note) VALUES(?,NULL,'ticket.auto_release','Atribuição liberada por inatividade')").run(row.ticket)
+      released++
+    }
+    return released
+  })
+}
 const elevatedTicketRoles=new Set(['owner','admin','supervisor'])
 const permissionList=role=>rolePermissions[role]||[]
-const hasPermission=(staff,permission)=>{
-  let grants=[]
-  try{grants=JSON.parse(staff.permissions)}catch{return false}
-  return Array.isArray(grants)&&grants.includes(permission)
+function permissionsFor(staff){
+  let grants
+  try{grants=JSON.parse(staff.permissions)}catch{return []}
+  if(!Array.isArray(grants))return []
+  return permissionList(staff.role).filter(p=>grants.includes(p))
 }
+const hasPermission=(staff,permission)=>permissionsFor(staff).includes(permission)
 const cookieValue=(request,name)=>{
   const match=new RegExp('(?:^|;\\s*)'+name+'=([a-f0-9]{64})(?:;|$)').exec(request.headers.get('cookie')||'')
   return match?.[1]||''
@@ -67,7 +84,7 @@ function currentStaff(db,request,user,authToken,now){
 function requireStaff(db,request,user,authToken,now,permission){
   const staff=currentStaff(db,request,user,authToken,now)
   if(!staff)fail(403,'Acesso da equipe indisponível. Entre novamente com sua passkey.')
-  if(permission&&!hasPermission(staff,permission))fail(403,'Você não tem permissão para esta operação.')
+  if(!hasPermission(staff,'team.access')||(permission&&!hasPermission(staff,permission)))fail(403,'Você não tem permissão para esta operação.')
   return staff
 }
 function safeTransports(value){
@@ -113,7 +130,7 @@ export async function handleTeamApi({request,method,path,data,db,user,authToken,
   if(method==='GET'&&route==='access'){
     const member=activeMember(db,user.id)
     const session=currentStaff(db,request,user,authToken,now)
-    return {body:{bootstrapAvailable:bootstrapAvailable(db,env),staff:member?{userId:user.id,role:member.role,authenticated:Boolean(session),permissions:JSON.parse(member.permissions)}:null}}
+    return {body:{bootstrapAvailable:bootstrapAvailable(db,env),staff:member?{userId:user.id,role:member.role,authenticated:Boolean(session),permissions:permissionsFor(member)}:null}}
   }
   if(method==='POST'&&route==='enroll/options'){
     rateLimit(db,route,client,now,8)
@@ -230,7 +247,41 @@ export async function handleTeamApi({request,method,path,data,db,user,authToken,
   }
 
   const staff=requireStaff(db,request,user,authToken,now)
-if(method==='GET'&&route==='overview'){
+  const ownerAccess=staff.role==='owner'&&hasPermission(staff,'team.manage')
+  if(method==='POST')rateLimit(db,'operation:'+user.id,client,now,120)
+  if(route==='finance'||route==='settings'||route==='transfer'||route==='role'){
+    if(!ownerAccess)fail(403,'Área exclusiva do Owner.')
+    if(method==='GET'&&route==='finance')return {body:finances(db,env)}
+    if(method==='GET'&&route==='settings')return {body:{origin,environment:env.KYZE_ENVIRONMENT||'local',passkey:true}}
+    if(method==='POST'&&route==='transfer'){
+      onlyKeys(data,['id'])
+      rateLimit(db,'transfer:'+user.id,client,now,10)
+      const id=idValue(data.id)
+      const result=await paySeller(db,id,env,()=>{
+        const actor=requireStaff(db,request,user,authToken,Date.now(),'team.manage')
+        if(actor.role!=='owner')fail(403,'Área exclusiva do Owner.')
+        audit(db,user.id,null,'stripe.transfer.request',String(id),'Repasse confirmado pelo Owner')
+      })
+      audit(db,user.id,null,'stripe.transfer.success',String(id),'Transferência confirmada pela Stripe')
+      return {body:result}
+    }
+    if(method==='POST'&&route==='role'){
+      onlyKeys(data,['userId','role','reason'])
+      const target=idValue(data.userId),role=text(data.role,4,12,'cargo'),reason=text(data.reason,3,300,'motivo')
+      if(!['admin','supervisor','moderator'].includes(role)||target===user.id)fail(403,'Alteração de cargo proibida.')
+      transaction(db,()=>{
+        const result=db.prepare("UPDATE staff_members SET role=?,permissions=? WHERE user_id=? AND role NOT IN ('owner',?) AND state='active'").run(role,JSON.stringify(permissionList(role)),target,role)
+        if(!result.changes)fail(403,'Alteração de cargo proibida.')
+        db.prepare('DELETE FROM team_sessions WHERE user_id=?').run(target)
+        db.prepare('DELETE FROM team_challenges WHERE user_id=?').run(target)
+        db.prepare('DELETE FROM team_invites WHERE created_by=? AND used_at IS NULL').run(target)
+        audit(db,user.id,target,'staff.role.change',role,reason)
+      })
+      return {body:{ok:true}}
+    }
+    fail(405,'Método indisponível.')
+  }
+  if(method==='GET'&&route==='overview'){
     const canReadMetrics=hasPermission(staff,'admin.overview')
     if(!canReadMetrics&&!hasPermission(staff,'moderation.queue'))fail(403,'Você não tem permissão para esta área.')
     let counts=null
@@ -245,20 +296,11 @@ if(method==='GET'&&route==='overview'){
         disputes:db.prepare("SELECT count(*) AS n FROM requests WHERE status='disputed'").get().n
       }
     }
-    return {body:{role:staff.role,permissions:JSON.parse(staff.permissions),counts}}
+    return {body:{role:staff.role,permissions:permissionsFor(staff),counts}}
   }
   if(method==='GET'&&route==='queue'){
     if(!hasPermission(staff,'moderation.queue'))fail(403,'Você não tem permissão para abrir a fila.')
-    transaction(db,()=>{
-      const stale=db.prepare("SELECT c.ticket FROM ticket_claims c LEFT JOIN staff_members m ON m.user_id=CAST(c.operator AS INTEGER) JOIN tickets t ON t.id=c.ticket WHERE (c.last_activity<=? OR m.state IS NULL OR m.state='revoked') AND t.status NOT IN ('Resolvido','Encerrado')").all(now-ticketClaimTtl)
-      for(const row of stale){
-        const released=db.prepare("DELETE FROM ticket_claims WHERE ticket=? AND (last_activity<=? OR NOT EXISTS(SELECT 1 FROM staff_members WHERE user_id=CAST(ticket_claims.operator AS INTEGER) AND state='active'))").run(row.ticket,now-ticketClaimTtl)
-        if(released.changes){
-          db.prepare("UPDATE tickets SET status='Aberto' WHERE id=? AND status NOT IN ('Resolvido','Encerrado')").run(row.ticket)
-          db.prepare("INSERT INTO ticket_events(ticket,actor,action,note) VALUES(?,NULL,'ticket.auto_release','Atribuição liberada por inatividade')").run(row.ticket)
-        }
-      }
-    })
+    releaseStaleTicketClaims(db,now)
     const operator=String(user.id)
     const allTickets=elevatedTicketRoles.has(staff.role)
     const profiles=db.prepare("SELECT p.user_id AS id,u.name,p.bio,p.status FROM professionals p JOIN users u ON u.id=p.user_id WHERE p.status='pending' ORDER BY p.user_id LIMIT 50").all()
@@ -268,7 +310,13 @@ if(method==='GET'&&route==='overview'){
     const tickets=db.prepare(queueSql).all(...(allTickets?[]:[operator]))
     const ticketCounts=db.prepare("SELECT status,count(*) AS count FROM tickets GROUP BY status").all()
     const disputes=db.prepare("SELECT r.id,r.title,r.status,r.payment,r.price,r.created,b.name AS buyer,s.name AS professional FROM requests r JOIN users b ON b.id=r.buyer JOIN users s ON s.id=r.seller WHERE r.status='disputed' ORDER BY r.id LIMIT 50").all()
-    return {body:{profiles,services,tickets,ticketCounts,disputes}}
+    const readTickets=hasPermission(staff,'moderation.tickets.read')
+    return {body:{
+      profiles:hasPermission(staff,'moderation.profiles.approve')||hasPermission(staff,'moderation.profiles.suspend')?profiles:[],
+      services:hasPermission(staff,'moderation.services.review')?services:[],
+      tickets:readTickets?tickets:[],ticketCounts:readTickets?ticketCounts:[],
+      disputes:hasPermission(staff,'moderation.disputes.read')?disputes:[]
+    }}
   }
   if(method==='GET'&&route==='operators'){
     if(!hasPermission(staff,'moderation.tickets.claim'))fail(403,'Você não tem permissão para transferir chamados.')
@@ -328,6 +376,7 @@ if(method==='GET'&&route==='overview'){
   if(method==='POST'&&route==='invite'){
     if(!['admin','owner'].includes(staff.role)||!hasPermission(staff,'team.manage')&&!hasPermission(staff,'team.invite.moderator'))fail(403,'Você não pode convidar esta função.')
     const target=idValue(data.userId)
+    if(activeMember(db,target)?.role==='owner'&&staff.role!=='owner')fail(403,'Conta protegida.')
     const role=text(data.role,4,12,'função')
     const reason=text(data.reason||'Convite de equipe',3,300,'justificativa')
     if(!['admin','supervisor','moderator'].includes(role)||((role==='admin'||role==='supervisor')&&staff.role!=='owner')||(role==='moderator'&&!['owner','admin'].includes(staff.role)))fail(403,'Você não pode conceder esta função.')
@@ -346,15 +395,16 @@ if(method==='GET'&&route==='overview'){
   if(method==='POST'&&route==='revoke'){
     if(!hasPermission(staff,'team.manage')&&!hasPermission(staff,'team.revoke.moderator'))fail(403,'Você não pode revogar acessos.')
     const target=idValue(data.userId)
+    if(activeMember(db,target)?.role==='owner'&&staff.role!=='owner')fail(403,'Conta protegida.')
     const reason=text(data.reason,3,300,'justificativa')
-    if(target===user.id)fail(409,'Peça a outra pessoa Owner para encerrar seu acesso.')
+    if(target===user.id)fail(403,'Não é possível revogar o próprio acesso.')
     const targetMember=db.prepare('SELECT role,state FROM staff_members WHERE user_id=?').get(target)
-    if(!targetMember||targetMember.state!=='active'||targetMember.role==='owner'||(staff.role!=='owner'&&targetMember.role!=='moderator'))fail(404,'Acesso indisponível para esta operação.')
+    if(!targetMember||targetMember.state!=='active'||targetMember.role==='owner'||(staff.role!=='owner'&&targetMember.role!=='moderator'))fail(403,'Acesso indisponível para esta operação.')
     transaction(db,()=>{
       db.prepare("UPDATE staff_members SET state='revoked' WHERE user_id=? AND state='active'").run(target)
       db.prepare('DELETE FROM team_sessions WHERE user_id=?').run(target)
       db.prepare('DELETE FROM team_challenges WHERE user_id=?').run(target)
-      db.prepare('DELETE FROM team_invites WHERE target_user=? AND used_at IS NULL').run(target)
+      db.prepare('DELETE FROM team_invites WHERE (target_user=? OR created_by=?) AND used_at IS NULL').run(target,target)
       db.prepare('DELETE FROM staff_credentials WHERE user_id=?').run(target)
       audit(db,user.id,target,'staff.access.revoke',targetMember.role,reason)
     })
@@ -363,6 +413,7 @@ if(method==='GET'&&route==='overview'){
   if(method==='POST'&&route==='profiles/approve'){
     if(!hasPermission(staff,'moderation.profiles.approve'))fail(403,'Você não tem permissão para aprovar perfis.')
     const target=idValue(data.userId)
+    if(activeMember(db,target)?.role==='owner'&&staff.role!=='owner')fail(403,'Conta protegida.')
     const reference=text(data.kycReference,4,160,'referência externa de verificação')
     const reason=text(data.reason,3,300,'justificativa')
     transaction(db,()=>{
@@ -376,6 +427,7 @@ if(method==='GET'&&route==='overview'){
   if(method==='POST'&&route==='profiles/suspend'){
     if(!hasPermission(staff,'moderation.profiles.suspend'))fail(403,'Você não tem permissão para suspender perfis.')
     const target=idValue(data.userId)
+    if(activeMember(db,target)?.role==='owner'&&staff.role!=='owner')fail(403,'Conta protegida.')
     const reason=text(data.reason,3,300,'justificativa')
     transaction(db,()=>{
       const changed=db.prepare("UPDATE professionals SET status='suspended' WHERE user_id=? AND status='approved'").run(target)
@@ -387,6 +439,7 @@ if(method==='GET'&&route==='overview'){
   if(method==='POST'&&route==='services/decision'){
     if(!hasPermission(staff,'moderation.services.review'))fail(403,'Você não tem permissão para revisar anúncios.')
     const service=idValue(data.serviceId)
+    if(staff.role!=='owner'&&activeMember(db,db.prepare('SELECT user_id FROM services WHERE id=?').get(service)?.user_id||0)?.role==='owner')fail(403,'Conta protegida.')
     const decision=text(data.decision,6,12,'decisão')
     const reason=text(data.reason,3,300,'justificativa')
     if(!['publish','return'].includes(decision))fail(400,'Decisão inválida.')
@@ -518,7 +571,7 @@ if(method==='GET'&&route==='overview'){
     const requestId=idValue(data.requestId)
     const reason=text(data.reason,8,4000,'justificativa da decisão')
     transaction(db,()=>{
-      const changed=db.prepare("UPDATE requests SET status='in_progress' WHERE id=? AND status='disputed' AND payment='paid' AND NOT EXISTS(SELECT 1 FROM request_events e WHERE e.request=requests.id AND e.note LIKE 'Asaas · %' AND e.status='disputed')").run(requestId)
+      const changed=db.prepare("UPDATE requests SET status='in_progress' WHERE id=? AND status='disputed' AND payment='paid' AND NOT EXISTS(SELECT 1 FROM request_events e WHERE e.request=requests.id AND e.actor IS NULL AND e.status='disputed')").run(requestId)
       if(!changed.changes)fail(409,'Este pedido exige análise financeira ou não está disponível para retomada.')
       db.prepare("INSERT INTO request_events(request,actor,status,note) VALUES(?,?,'in_progress',?)").run(requestId,user.id,reason)
       audit(db,user.id,null,'dispute.resume',String(requestId),reason)

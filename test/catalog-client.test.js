@@ -23,7 +23,8 @@ test('o catálogo continua navegável e permite repetir uma resposta vazia', asy
       : new Response(null, {status:404})
   }
   const script = await readFile(new URL('../web/app.js', import.meta.url), 'utf8')
-  await runInNewContext(script, {document, window:element, location:{hash:'#catalogo'}, fetch, URLSearchParams})
+  const compatibleScript=script.slice(script.indexOf('\n')+1)
+  await runInNewContext(compatibleScript, {document, window:element, location:{hash:'#catalogo'}, fetch, URLSearchParams, AbortController, setTimeout, clearTimeout, enhanceServiceImageEditor:()=>()=>{}, saveServiceImages:async()=>{}})
   assert.match(main.innerHTML, /Encontre quem/)
   assert.match(main.innerHTML, /data-action="search"/)
   assert.match(main.innerHTML, /Design gráfico/)

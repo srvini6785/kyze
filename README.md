@@ -6,7 +6,7 @@ Na integração Git da Cloudflare, use a raiz do repositório e o comando de dep
 
 O primeiro banco do Worker começa vazio. Instalações Node existentes mantêm seu próprio SQLite. O painel do site usa o banco Durable Object do Worker; o console privado e os backups VPS usam o SQLite Node da instalação. O catálogo do Worker lista os serviços publicados de profissionais aprovados no banco do Worker.
 
-Após publicar, abra `/api/me` em uma janela anônima para conferir a resposta `{"user":null}`. Em `/api/catalog`, confira as listas de categorias e serviços. Se usar pagamentos no Worker, configure `PUBLIC_ORIGIN` com o endereço HTTPS público e as credenciais do Asaas no ambiente do Worker.
+Após publicar, abra `/api/me` em uma janela anônima para conferir a resposta `{"user":null}`. Em `/api/catalog`, confira as listas de categorias e serviços. Se usar pagamentos no Worker, configure `PUBLIC_ORIGIN` com o endereço HTTPS público e as credenciais da Stripe no ambiente do Worker.
 
 ## Hospedar
 
@@ -18,24 +18,9 @@ sh hospedar.sh
 
 Na primeira execução, informe o domínio. O Compose sobe a aplicação, o proxy HTTPS, o painel privado da equipe e o processo de backup. A emissão do certificado depende do DNS e do acesso às portas públicas. Atualizações usam o mesmo comando na mesma instalação. Preserve o arquivo .env e os volumes. Para desenvolvimento local no Windows com Node 24.15 ou superior, use Iniciar-Kyze.cmd.
 
-## Configurar o Asaas
+## Stripe
 
-Use o arquivo .env da VPS. Na conta emissora do Asaas, configure o webhook **https://SEU-DOMINIO/api/asaas/webhook**, versão 3, envio sequencial. Assine os grupos de eventos de Checkout e Cobranças, inclusive cancelamentos, estornos e chargebacks. Gere um token de autenticação forte com pelo menos 32 caracteres e use o mesmo valor no webhook e em ASAAS_WEBHOOK_TOKEN. A conta emissora e a chave da API devem pertencer ao mesmo ambiente. Não misture carteiras, referências, volumes ou tokens entre sandbox e produção.
-
-| Configuração | Valor |
-| --- | --- |
-| KYZE_DOMAIN | Domínio da instalação, sem protocolo ou barra |
-| ASAAS_ENV | production na operação comercial ou sandbox em uma instalação independente |
-| ASAAS_API_KEY | Chave da API da conta emissora, entre aspas simples para preservar o caractere $ |
-| ASAAS_WEBHOOK_TOKEN | Token do webhook, distinto da chave de API |
-| SELLER_SHARE_BPS | Parcela do profissional sobre o líquido em pontos-base. Por exemplo, 9000 distribui 90% ao profissional e deixa 10% na conta emissora. A operação escolhe o percentual |
-| ASAAS_ESCROW_CONFIRMED | yes somente após confirmação contratual e configuração efetiva da Conta Escrow na subconta emissora |
-
-Rode `sh hospedar.sh` após salvar. O catálogo funciona antes da ativação financeira. O checkout exige as configurações acima e a carteira Asaas individual do profissional. A Kyze guarda as condições comerciais no aceite de cada pedido.
-
-**Retenção e repasses.** A regra comercial procurada é de sete dias após a conclusão, inclusive em pedidos com revisão ou mediação. No Asaas, a expiração da garantia segue a configuração da subconta emissora. Confirme com o Asaas como manter a retenção durante atrasos e disputas. Uma variável de ambiente registra sua confirmação e não altera o contrato, os prazos ou a garantia do provedor. A equipe consulta a fila de pedidos concluídos há sete dias e opera a garantia no Asaas. O pacote não implementa liberação automática baseada na conclusão, reserva rotativa ou dupla aprovação financeira.
-
-Documentação do provedor: https://docs.asaas.com/docs/checkout-com-split-de-pagamento e https://docs.asaas.com/docs/split-para-contas-com-conta-escrow .
+Consulte [integração, testes e recuperação do Owner](docs/integracao.md). Use bancos separados por ambiente. O cadastro do freelancer para receber acontece no Stripe Connect em Pedidos.
 
 ## Painéis da Kyze
 
@@ -49,7 +34,7 @@ O painel de equipe do site usa o mesmo banco Durable Object SQLite do catálogo 
 4. O Owner pesquisa uma conta já existente e cria um convite. O link é de uso único, expira em 24 horas e só pode ser aceito pela conta escolhida. Confirme a identidade da pessoa por um canal confiável e entregue o link por esse canal. Ainda não há provedor de e-mail transacional nem verificação automática de e-mail.
 5. A pessoa entra na mesma conta indicada e aceita o convite com uma passkey. O Owner pode conceder Administração, Supervisão ou Moderação; Administradores podem convidar e revogar apenas Moderadores. Revogar um acesso invalida imediatamente as sessões e as passkeys daquele membro.
 
-As ações disponíveis dependem de permissões verificadas pela API: revisão de perfis e anúncios, atendimento por chamado assumido, gestão de categorias, indicadores e auditoria. A trilha de auditoria não pode ser alterada pela aplicação. O acesso da equipe dura 15 minutos e exige a sessão normal da conta Kyze e a passkey. Os papéis da equipe não podem executar operações financeiras. O painel não coleta documentos ou biometria para KYC; a aprovação registra apenas uma referência externa conferida manualmente.
+As ações disponíveis dependem de permissões verificadas pela API: revisão de perfis e anúncios, atendimento por chamado assumido, gestão de categorias, indicadores e auditoria. A trilha de auditoria não pode ser alterada pela aplicação. O acesso da equipe dura 15 minutos e exige a sessão normal da conta Kyze e a passkey. Apenas o Owner pode confirmar repasses no Financeiro. O painel não coleta documentos ou biometria para KYC; a aprovação registra apenas uma referência externa conferida manualmente.
 
 ### Console privado das instalações VPS
 
@@ -70,15 +55,15 @@ A instalação usa uma instância Node com SQLite em volume persistente. O proxy
 - Guarde a chave uma vez em local privado, fora da VPS e separado dos backups. Em uma pasta privada fora do projeto, execute `docker cp "$(docker compose -f /caminho/para/compose.yaml ps -q backup):/app/backup-keys/identity.txt" ./kyze-identity.txt`. A perda dessa chave impede a recuperação das cópias criptografadas.
 - Na máquina de recuperação com age instalado, em uma pasta privada, execute `umask 077` e `age -d -i kyze-identity.txt -o copia-kyze.sqlite copia.sqlite.age`. Use um nome de saída livre. Continue com a restauração abaixo.
 - Recuperar em uma **nova instalação com volume vazio**: na pasta nova com .env configurado, execute `docker compose build app` e `docker compose run --rm --no-deps -v "$PWD/copia-kyze.sqlite:/restore.sqlite:ro" app sh -c 'test ! -e /app/data/kyze.sqlite && cp /restore.sqlite /app/data/kyze.sqlite'`. Em seguida, inicie o Compose. Mantenha a instalação anterior preservada. Faça a troca do domínio após a conferência dos dados. O arquivo de snapshot deve ser legível pelo usuário node do contêiner.
-- Conciliação após interrupção: em Pedidos, use **Atualizar pagamento**. Uma criação de checkout com resposta incerta fica reservada. A notificação com a referência da operação permite associar a sessão sem emitir outra cobrança. Divergências de valor, identificação ou destinatário requerem análise no Asaas. Consulte o extrato do provedor para liquidações e taxas efetivas.
+- Concilie pagamentos e repasses pelo Dashboard da Stripe. Consulte o histórico antes de repetir uma operação.
 
 ## Limites desta entrega
 
-O pacote inclui código de integração e configuração de hospedagem. Esta versão não foi executada nem homologada com uma conta Asaas. Publicação no servidor, habilitação comercial, definição de taxas e revisão contratual dependem do titular. O registro contábil local cobre recebimento bruto e reversão integral. Conciliação contábil completa por recebedor, disputa financeira avançada e tratamento de estorno parcial exigem trabalho adicional. O painel do Worker já usa passkeys, papéis explícitos e auditoria para as operações descritas acima; o console privado VPS continua com acesso SSH e código individual. Verificação automática de e-mail/KYC, uploads verificados, Boost, insígnias e outros itens do backlog continuam pendentes.
+A validação local não substitui a homologação no ambiente Stripe da plataforma.
 
 
 ## Interface e experiência
 
-A identidade visual mantém o símbolo, a paleta azul e ciano e a arte metálica da Kyze. O hero usa camadas CSS 3D e reage ao mouse e ao toque, sem WebGL ou dependências adicionais. O movimento pausa fora da área visível, é removido ao navegar e fica estático quando o sistema pede movimento reduzido; no toque, o tilt acontece enquanto a pessoa pressiona a cena.
+A identidade visual combina a paleta índigo e verde com o símbolo e a arte metálica da Kyze. O hero usa camadas CSS 3D e reage ao mouse e ao toque, sem WebGL ou dependências adicionais. O movimento pausa fora da área visível, é removido ao navegar e fica estático quando o sistema pede movimento reduzido; no toque, o tilt acontece enquanto a pessoa pressiona a cena.
 
 Para conferir localmente, use Node 24.15 ou superior e execute `node src/server.js`; abra `http://127.0.0.1:3000`. Rode `npm test` para a suíte existente. No navegador, confira a página em 320, 375, 768, 1440 e 3840 px de largura, navegue por teclado e ative **Reduzir movimento** nas configurações de acessibilidade do sistema. Teste também os temas claro, escuro e sistema. No deploy Cloudflare, rode `npx wrangler dev`.

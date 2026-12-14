@@ -8,10 +8,9 @@ services:
     environment:
       PUBLIC_ORIGIN: https://${KYZE_DOMAIN:?Defina KYZE_DOMAIN}
       TRUST_EDGE: "1"
-      ASAAS_ENV: ${ASAAS_ENV:-sandbox}
-      ASAAS_API_KEY: ${ASAAS_API_KEY:-}
-      ASAAS_WEBHOOK_TOKEN: ${ASAAS_WEBHOOK_TOKEN:-}
-      ASAAS_ESCROW_CONFIRMED: ${ASAAS_ESCROW_CONFIRMED:-no}
+      STRIPE_MODE: ${STRIPE_MODE:-test}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       SELLER_SHARE_BPS: ${SELLER_SHARE_BPS:-}
     volumes:
       - marketplace:/app/data
@@ -45,6 +44,8 @@ services:
     command: ["node","src/backup.js"]
     init: true
     restart: unless-stopped
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777
     depends_on:
       app:
         condition: service_healthy

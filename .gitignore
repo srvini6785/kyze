@@ -1,5 +1,7 @@
 data/
 .env
+.env.*
+!.env.example
 node_modules/
 dist/
 .wrangler/
@@ -7,3 +9,5 @@ dist/
 
 test-results/
 playwright-report/
+
+tmp/
