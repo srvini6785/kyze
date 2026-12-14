@@ -1,11 +1,56 @@
 const main = document.querySelector('#main')
 const notice = document.querySelector('#notice')
-const theme = document.querySelector('#theme')
-theme.value = document.documentElement.dataset.theme || 'auto'
-theme.onchange = () => {
-  document.documentElement.dataset.theme = theme.value
-  try { localStorage.setItem('kyze-theme', theme.value) } catch {}
+const themeButton = document.querySelector('#theme-toggle')
+const themeMedia = window.matchMedia?.('(prefers-color-scheme: dark)') || {matches:false,addEventListener(){}}
+const prefersReducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+let cleanupControls = () => {}
+let teamPollTimer
+const appliedTheme = () => {
+  const preference = document.documentElement.dataset.theme
+  return preference === 'system' ? (themeMedia.matches ? 'dark' : 'light') : preference
 }
+function updateThemeButton() {
+  const dark = appliedTheme() === 'dark'
+  if (themeButton?.setAttribute) {
+    themeButton.setAttribute('aria-label', dark ? 'Mudar para tema claro' : 'Mudar para tema escuro')
+    themeButton.setAttribute('aria-pressed', String(dark))
+    themeButton.title = dark ? 'Mudar para tema claro' : 'Mudar para tema escuro'
+  }
+  document.querySelector('meta[name="theme-color"]').content = dark ? '#0b1020' : '#f4f7fc'
+}
+themeButton?.addEventListener('click', () => {
+  const next = appliedTheme() === 'dark' ? 'light' : 'dark'
+  const apply = () => {
+    document.documentElement.dataset.theme = next
+    try { localStorage.setItem('kyze-theme', next) } catch {}
+    updateThemeButton()
+  }
+  if (document.startViewTransition && !prefersReducedMotion()) {
+    const rect = themeButton.getBoundingClientRect()
+    document.documentElement.style.setProperty('--theme-x', (rect.left + rect.width / 2) + 'px')
+    document.documentElement.style.setProperty('--theme-y', (rect.top + rect.height / 2) + 'px')
+    try { document.startViewTransition(apply) } catch { apply() }
+  } else {
+    document.documentElement.classList.add('theme-transition')
+    apply()
+    setTimeout(() => document.documentElement.classList.remove('theme-transition'), 450)
+  }
+})
+themeMedia.addEventListener?.('change', () => {
+  if (document.documentElement.dataset.theme === 'system') updateThemeButton()
+})
+updateThemeButton()
+document.addEventListener?.('pointerdown', event => {
+  const target = event.target.closest('button:not(.text-button):not(.kyze-select__trigger),a.button')
+  if (!target || target.disabled) return
+  const rect = target.getBoundingClientRect()
+  target.style.setProperty('--ripple-x', (event.clientX - rect.left) + 'px')
+  target.style.setProperty('--ripple-y', (event.clientY - rect.top) + 'px')
+  target.classList.remove('ripple-active')
+  void target.offsetWidth
+  target.classList.add('ripple-active')
+  setTimeout(() => target.classList.remove('ripple-active'), 600)
+})
 document.querySelector('.skip').onclick = event => { event.preventDefault(); main.focus() }
 
 const escapeMap = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
@@ -47,9 +92,10 @@ const featured = [
   ['Produção musical','Produção musical','sound']
 ]
 const profileStatus = {pending:'Aguardando verificação',approved:'Aprovado',suspended:'Suspenso'}
-const serviceStatus = {draft:'Rascunho',published:'Publicado',archived:'Arquivado'}
-let categories = [], user, panel, version = 0, noticeTimer
+const serviceStatus = {draft:'Rascunho',published:'Publicado',archived:'Pausado',pending:'Em análise',rejected:'Recusado'}
+let categories = [], user, panel, teamAccess = {}, teamUiState = {}, version = 0, noticeTimer
 let cleanupMotion = () => {}
+let selectSequence = 0
 function announce(message) {
   clearTimeout(noticeTimer)
   notice.textContent = message
@@ -86,8 +132,8 @@ function routeLink(route, params = {}) {
   return '#'+route+(query.size ? '?'+query : '')
 }
 const options = (selected, entries=categories) => entries.map(c => '<option '+(selected===c?'selected':'')+'>'+esc(c)+'</option>').join('')
-const input = (label,name,type='text',extra='') => '<label>'+label+'<input required name="'+name+'" type="'+type+'" '+extra+'></label>'
-const area = (label,name,min,max,value='') => '<label>'+label+'<textarea required name="'+name+'" minlength="'+min+'" maxlength="'+max+'">'+esc(value)+'</textarea></label>'
+const input = (label,name,type='text',extra='') => '<label><span class="field-label">'+label+'</span><input required name="'+name+'" type="'+type+'" '+extra+'></label>'
+const area = (label,name,min,max,value='') => '<label><span class="field-label">'+label+'</span><textarea required name="'+name+'" minlength="'+min+'" maxlength="'+max+'">'+esc(value)+'</textarea></label>'
 const form = (action,fields,button) => '<form class="fields" data-action="'+action+'">'+fields+'<button>'+button+icon('arrow')+'</button></form>'
 const section = (title,action='') => '<div class="section-head"><h2>'+title+'</h2>'+action+'</div>'
 const empty = (symbol,title,body='',link='') => '<div class="empty"><span class="empty-icon">'+icon(symbol)+'</span><div><h3>'+title+'</h3>'+(body?'<p>'+body+'</p>':'')+'</div>'+link+'</div>'
@@ -96,6 +142,164 @@ const buttonLink = (href,label,kind='secondary') => '<a class="button '+kind+'" 
 const note = value => '<p class="muted">'+value+'</p>'
 function hidden(name,value){
   return '<input type="hidden" name="'+name+'" value="'+esc(value)+'">'
+}
+function enhanceSelects(root) {
+  if (!root?.querySelectorAll) return () => {}
+  const controller = new AbortController()
+  const signal = controller.signal
+  const widgets = []
+  root.querySelectorAll('select:not([data-select-enhanced])').forEach(native => {
+    const options = [...native.options]
+    if (!options.length) return
+    const parent = native.parentElement
+    const label = native.getAttribute('aria-label') || native.dataset.label || parent.dataset.label || 'Selecionar opção'
+    const wrapper = document.createElement('div')
+    wrapper.className = 'kyze-select'
+    const id = 'kyze-listbox-' + (++selectSequence)
+    const trigger = document.createElement('button')
+    trigger.type = 'button'
+    trigger.className = 'kyze-select__trigger'
+    trigger.setAttribute('role', 'combobox')
+    trigger.setAttribute('aria-haspopup', 'listbox')
+    trigger.setAttribute('aria-expanded', 'false')
+    trigger.setAttribute('aria-controls', id)
+    trigger.setAttribute('aria-label', label)
+    trigger.setAttribute('aria-autocomplete', 'list')
+    trigger.disabled = native.disabled
+    const value = document.createElement('span')
+    value.className = 'kyze-select__value'
+    const arrow = document.createElement('span')
+    arrow.className = 'kyze-select__arrow'
+    arrow.setAttribute('aria-hidden', 'true')
+    arrow.textContent = '⌄'
+    trigger.append(value, arrow)
+    const menu = document.createElement('div')
+    menu.className = 'kyze-select__menu'
+    const search = document.createElement('input')
+    search.type = 'search'
+    search.className = 'kyze-select__search'
+    search.placeholder = 'Buscar opção…'
+    search.setAttribute('aria-label', 'Buscar em ' + label)
+    search.autocomplete = 'off'
+    search.hidden = options.length <= 8
+    const list = document.createElement('div')
+    list.className = 'kyze-select__list'
+    list.id = id
+    list.setAttribute('role', 'listbox')
+    list.setAttribute('aria-label', label)
+    const rows = options.map((option, optionIndex) => {
+      const row = document.createElement('div')
+      row.id = id + '-option-' + optionIndex
+      row.className = 'kyze-select__option'
+      row.dataset.label = option.text.trim()
+      row.setAttribute('role', 'option')
+      row.setAttribute('aria-selected', String(option.selected))
+      row.textContent = option.text
+      row.addEventListener('click', () => choose(optionIndex), {signal})
+      list.append(row)
+      return row
+    })
+    menu.append(search, list)
+    parent.insertBefore(wrapper, native)
+    wrapper.append(trigger, menu, native)
+    native.classList.add('select-native')
+    native.dataset.selectEnhanced = 'true'
+    native.setAttribute('aria-hidden', 'true')
+    native.tabIndex = -1
+    let active = Math.max(0, options.findIndex(option => option.selected))
+    let typeahead = ''
+    let typeaheadTimer
+    function visibleRows() { return rows.filter(row => !row.hidden) }
+    function setActive(index) {
+      const visible = visibleRows()
+      if (!visible.length) { trigger.removeAttribute('aria-activedescendant'); return }
+      active = Math.max(0, Math.min(index, rows.indexOf(visible.at(-1))))
+      while (rows[active]?.hidden && active < rows.length - 1) active++
+      rows.forEach(row => row.classList.remove('is-active'))
+      rows[active]?.classList.add('is-active')
+      trigger.setAttribute('aria-activedescendant', rows[active]?.id || '')
+      rows[active]?.scrollIntoView({block:'nearest'})
+    }
+    function filter(query) {
+      const term = query.trim().toLocaleLowerCase('pt-BR')
+      rows.forEach(row => { row.hidden = !row.dataset.label.toLocaleLowerCase('pt-BR').includes(term) })
+      const selectedIndex = rows.findIndex(row => row.getAttribute('aria-selected') === 'true' && !row.hidden)
+      setActive(selectedIndex >= 0 ? selectedIndex : Math.max(0, rows.findIndex(row => !row.hidden)))
+    }
+    function close() {
+      wrapper.classList.remove('is-open')
+      trigger.setAttribute('aria-expanded', 'false')
+      trigger.removeAttribute('aria-activedescendant')
+    }
+    function open() {
+      if (trigger.disabled) return
+      widgets.forEach(widget => { if (widget.close !== close) widget.close() })
+      wrapper.classList.add('is-open')
+      trigger.setAttribute('aria-expanded', 'true')
+      filter(search.value)
+    }
+    function choose(index) {
+      const option = options[index]
+      if (!option || option.disabled) return
+      native.value = option.value
+      native.dispatchEvent(new Event('change', {bubbles:true}))
+      rows.forEach((row, rowIndex) => row.setAttribute('aria-selected', String(rowIndex === index)))
+      value.textContent = option.text
+      close()
+      trigger.focus()
+    }
+    function move(direction) {
+      const visible = visibleRows()
+      if (!visible.length) return
+      let position = visible.indexOf(rows[active])
+      if (position < 0) position = 0
+      setActive(rows.indexOf(visible[(position + direction + visible.length) % visible.length]))
+    }
+    function onKeydown(event) {
+      if (event.key === 'Escape') {
+        if (wrapper.classList.contains('is-open')) { event.preventDefault(); close(); trigger.focus() }
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        if (!wrapper.classList.contains('is-open')) open()
+        else move(event.key === 'ArrowDown' ? 1 : -1)
+      } else if (event.key === 'Home' || event.key === 'End') {
+        event.preventDefault()
+        if (!wrapper.classList.contains('is-open')) open()
+        const visible = visibleRows()
+        if (visible.length) setActive(rows.indexOf(event.key === 'Home' ? visible[0] : visible.at(-1)))
+      } else if (event.key === 'Enter') {
+        event.preventDefault()
+        if (wrapper.classList.contains('is-open')) choose(active)
+        else open()
+      } else if (event.key === ' ' && event.target !== search) {
+        event.preventDefault()
+        if (wrapper.classList.contains('is-open')) choose(active)
+        else open()
+      } else if (event.target === trigger && event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        typeahead += event.key.toLocaleLowerCase('pt-BR')
+        clearTimeout(typeaheadTimer)
+        typeaheadTimer = setTimeout(() => { typeahead = '' }, 700)
+        const found = options.findIndex((option, index) => !rows[index].hidden && option.text.trim().toLocaleLowerCase('pt-BR').startsWith(typeahead))
+        if (found >= 0) { if (!wrapper.classList.contains('is-open')) open(); setActive(found) }
+      }
+    }
+    trigger.addEventListener('click', () => wrapper.classList.contains('is-open') ? close() : open(), {signal})
+    trigger.addEventListener('keydown', onKeydown, {signal})
+    search.addEventListener('input', () => filter(search.value), {signal})
+    search.addEventListener('keydown', onKeydown, {signal})
+    native.addEventListener('change', () => {
+      const selected = options.findIndex(option => option.value === native.value)
+      value.textContent = options[selected]?.text || ''
+      rows.forEach((row, rowIndex) => row.setAttribute('aria-selected', String(rowIndex === selected)))
+      setActive(selected)
+    }, {signal})
+    value.textContent = options[native.selectedIndex]?.text || options[0].text
+    widgets.push({wrapper, close})
+  })
+  document.addEventListener?.('pointerdown', event => {
+    widgets.forEach(widget => { if (!widget.wrapper.contains(event.target)) widget.close() })
+  }, {signal})
+  return () => controller.abort()
 }
 function servicePage({service:s,reviews,owned}){
   const details='<section class="surface">'+section('Sobre o serviço')+'<p class="body-copy">'+esc(s.description)+'</p><p class="byline">'+esc(s.name)+' · '+esc(s.category)+'</p></section>'
@@ -138,7 +342,7 @@ function orderPage({orders,events,paymentsEnabled,sellerShare}){
       if(!buyer&&['revision_requested','in_progress'].includes(r.status))controls.push(change('deliver','Registrar entrega','Entrega e orientações de acesso'))
       if(buyer&&r.status==='delivered')controls.push(change('complete','Aceitar entrega'),change('revise','Solicitar revisão','O que deve ser ajustado?'))
       if(['revision_requested','in_progress','delivered'].includes(r.status))controls.push(change('dispute','Abrir disputa','Descreva o problema'))
-      if(buyer&&r.status==='completed'&&!r.stars)controls.push(form('rate',key+'<label>Nota<select name="stars">'+[5,4,3,2,1].map(i=>'<option>'+i+'</option>').join('')+'</select></label>'+area('Avaliação','body',3,2000),'Avaliar serviço'))
+      if(buyer&&r.status==='completed'&&!r.stars)controls.push(form('rate',key+'<div class="field-select"><span>Nota</span><select name="stars" aria-label="Nota">'+[5,4,3,2,1].map(i=>'<option>'+i+'</option>').join('')+'</select></div>'+area('Avaliação','body',3,2000),'Avaliar serviço'))
     }
     const history=events.filter(e=>e.request===r.id).map(e=>'<article class="bubble"><strong>'+esc(orderStatus[e.status]||e.status)+'</strong><p>'+esc(e.note)+'</p><small>'+esc(localDate(e.created))+'</small></article>').join('')
     return '<details class="surface item" '+(r.id===selected?'open':'')+'><summary>#'+r.id+' · '+esc(r.title)+' <small>'+esc(orderStatus[r.status])+'</small></summary><p>'+esc(buyer?r.seller_name:r.buyer_name)+' · '+money(r.price)+' · '+r.days+' dia(s)</p>'+section('Escopo contratado')+'<p class="body-copy">'+esc(r.scope)+'</p>'+section('Briefing')+'<p class="body-copy">'+esc(r.brief)+'</p>'+history+controls.join('')+'</details>'
@@ -159,9 +363,9 @@ function catalog(cat,params) {
   const filters={q,category,maxPrice,days,sort}
   const url = updates => esc(routeLink('catalogo',{...filters,...updates}))
   const ordering=[['','Relevância'],['recent','Mais recentes'],['price','Menor preço'],['fast','Menor prazo']]
-  const advanced='<details class="search-settings" '+(maxPrice||days||sort?'open':'')+'><summary>Preço, prazo e ordenação</summary><div class="search-controls"><label>Preço máximo (R$)<input type="number" min="1" max="1000000" name="maxPrice" placeholder="Qualquer valor" value="'+esc(maxPrice)+'"></label><label>Prazo máximo (dias)<input type="number" name="days" min="1" max="365" placeholder="Qualquer prazo" value="'+esc(days)+'"></label><label>Ordenar por<select name="sort">'+ordering.map(([v,l])=>'<option value="'+v+'" '+(v===sort?'selected':'')+'>'+l+'</option>').join('')+'</select></label></div></details>'
+  const advanced='<details class="search-settings" '+(maxPrice||days||sort?'open':'')+'><summary>Preço, prazo e ordenação</summary><div class="search-controls"><label>Preço máximo (R$)<input type="number" min="1" max="1000000" name="maxPrice" placeholder="Qualquer valor" value="'+esc(maxPrice)+'"></label><label>Prazo máximo (dias)<input type="number" name="days" min="1" max="365" placeholder="Qualquer prazo" value="'+esc(days)+'"></label><div class="field-select"><span>Ordenar por</span><select name="sort" aria-label="Ordenar por">'+ordering.map(([v,l])=>'<option value="'+v+'" '+(v===sort?'selected':'')+'>'+l+'</option>').join('')+'</select></div></div></details>'
   const categoryTile = ([value,label,symbol]) => '<a class="category-tile" href="'+url({category:value})+'" '+(category===value?'aria-current="true"':'')+'>'+icon(symbol)+'<span>'+esc(label)+'</span>'+icon('diagonal')+'</a>'
-  const finder = '<form id="catalog-search" class="finder" data-action="search"><label class="query">'+icon('search')+'<input name="q" aria-label="Buscar serviço ou profissional" type="search" maxlength="120" value="'+esc(q)+'" placeholder="Qual serviço você procura?"></label><label class="category-select"><select aria-label="Categoria" name="category"><option value="">Todas as categorias</option>'+options(category,entries)+'</select></label><button>Buscar '+icon('arrow')+'</button>'+advanced+'</form>'
+  const finder = '<form id="catalog-search" class="finder" data-action="search"><label class="query">'+icon('search')+'<input name="q" aria-label="Buscar serviço ou profissional" type="search" maxlength="120" value="'+esc(q)+'" placeholder="Qual serviço você procura?"></label><div class="category-select"><select aria-label="Categoria" name="category"><option value="">Todas as categorias</option>'+options(category,entries)+'</select></div><button>Buscar '+icon('arrow')+'</button>'+advanced+'</form>'
   const filtered=Boolean(q||category||maxPrice||days||sort)
   const resultTitle = filtered?'Resultados da busca':'Serviços disponíveis'
   return (filtered?'<h1 class="results-title">Pesquisar serviços</h1>':'<section class="hero"><div class="hero-content"><p class="hero-eyebrow"><span aria-hidden="true"></span> TALENTO QUE TRANSFORMA IDEIAS</p><h1>Encontre quem<br><em>faz acontecer.</em></h1><p>Encontre profissionais de design, tecnologia e criação para o seu projeto.</p><a class="hero-cta" href="#profissional">Sou profissional '+icon('arrow')+'</a></div><div class="hero-stage" data-motion="off" aria-hidden="true"><div class="hero-stage__object"><span class="hero-orbit hero-orbit--one"></span><span class="hero-orbit hero-orbit--two"></span><div class="hero-glass"><span class="hero-glass__eyebrow">KYZE · CRIATIVIDADE EM MOVIMENTO</span><div class="hero-mark"><img src="/simbolo.png" alt=""></div><span class="hero-glass__caption">Ideias que viram<br><strong>projetos reais.</strong></span></div><span class="hero-float hero-float--top"><i></i> DESIGN · IDENTIDADE</span><span class="hero-float hero-float--bottom"><i></i> CÓDIGO · CRIAÇÃO</span></div></div></section>')+finder+
@@ -181,11 +385,11 @@ function auth(register, target) {
 function editor(s={}) {
   return form('services',(s.id?'<input type="hidden" name="id" value="'+s.id+'">':'')+
     input('Título','title','text','minlength="5" maxlength="100" value="'+esc(s.title)+'"')+
-    area('Descrição','description',20,4000,s.description)+'<label>Categoria<select name="category">'+options(s.category)+'</select></label><div class="two-fields">'+
+    area('Descrição','description',20,4000,s.description)+'<div class="field-select"><span>Categoria</span><select name="category" aria-label="Categoria">'+options(s.category)+'</select></div><div class="two-fields">'+
     input('Preço (R$)','price','number','step=".01" min=".01" max="1000000" value="'+(s.price?s.price/100:'')+'"')+
     input('Prazo (dias)','days','number','min="1" max="365" value="'+esc(s.days)+'"')+'</div>','Salvar rascunho')
 }
-function dashboard() {
+function dashboard(teamAccess) {
   const destinations = [
     ['profissional','bag','Área profissional',panel.profile?profileStatus[panel.profile.status]:'Perfil e anúncios'],
     ['mensagens','chat','Mensagens','Conversas sobre serviços'],
@@ -193,13 +397,21 @@ function dashboard() {
     ['seguranca','support','Segurança','Recuperação de conta'],
     ['atendimento','support','Atendimento','Acompanhar chamados']
   ]
+  if(teamAccess?.staff) destinations.push(['equipe','support','Painel da equipe','Acessos e operações Kyze'])
   return '<div class="page-head"><div><p class="context">Minha conta</p><h1>'+esc(user.name)+'</h1></div><button class="secondary" data-logout>Sair</button></div><div class="dashboard-grid">'+destinations.map(([route,symbol,label,desc])=>'<a class="destination" href="#'+route+'">'+icon(symbol)+'<h2>'+label+'</h2><p>'+esc(desc)+'</p>'+icon('diagonal')+'</a>').join('')+'</div>'+section('Favoritos')+(panel.favorites.length?cards(panel.favorites):empty('heart','Seus serviços favoritos ficam aqui.','Use o coração no catálogo para guardar um serviço.',buttonLink('#catalogo','Explorar serviços '+icon('arrow'))))
 }
 function professional() {
   const p=panel.profile
-  return back+'<h1>Área profissional</h1><div class="workspace"><section class="surface">'+section('Perfil profissional',p?'<span class="pill">'+esc(profileStatus[p.status])+'</span>':'')+form('professional',area('Apresentação profissional','bio',20,2000,p?.bio),p?'Salvar apresentação':'Solicitar perfil')+'</section><section class="surface">'+section('Seus anúncios')+(p?note('Os rascunhos ficam privados até a verificação do perfil e a análise do anúncio.')+panel.services.map(s=>'<details class="item"><summary><span>'+esc(s.title)+'</span><small>'+esc(serviceStatus[s.status])+' · '+money(s.price)+'</small></summary>'+(s.submitted?note('Anúncio enviado para análise.'):s.status==='draft'?editor(s)+form('submit-service',hidden('id',s.id),'Enviar para publicação'):'<p>'+esc(s.description)+'</p>')+'</details>').join('')+'<details class="item new-draft" '+(!panel.services.length?'open':'')+'><summary>Novo rascunho</summary>'+editor()+'</details>':empty('bag','Prepare seu perfil','Envie sua apresentação para começar a criar rascunhos.'))+'</section></div>'
-}
-function support() {
+  const serviceActions=s=>{
+    const duplicate=form('service-action',hidden('id',s.id)+hidden('action','duplicate'),'Duplicar anúncio')
+    if(s.submitted)return note('Em análise. Você verá aqui o resultado da revisão.')+duplicate
+    if(s.status==='draft')return (s.reviewState==='rejected'?note('Análise recusada: '+esc(s.reviewNote||'Revise os dados e envie novamente.')):'')+editor(s)+form('submit-service',hidden('id',s.id),'Enviar para publicação')+form('service-action',hidden('id',s.id)+hidden('action','delete'),'Excluir rascunho')+duplicate
+    if(s.status==='published')return '<p>'+esc(s.description)+'</p><div class="two-fields">'+form('service-action',hidden('id',s.id)+hidden('action','pause'),'Pausar anúncio')+duplicate+'</div>'
+    if(s.status==='archived')return '<p>'+esc(s.description)+'</p><div class="two-fields">'+form('service-action',hidden('id',s.id)+hidden('action','republish'),'Republicar anúncio')+form('service-action',hidden('id',s.id)+hidden('action','delete'),'Excluir anúncio')+duplicate+'</div>'
+    return '<p>'+esc(s.description)+'</p>'
+  }
+  return back+'<h1>Área profissional</h1><div class="workspace"><section class="surface">'+section('Perfil profissional',p?'<span class="pill">'+esc(profileStatus[p.status])+'</span>':'')+form('professional',area('Apresentação profissional','bio',20,2000,p?.bio),p?'Salvar apresentação':'Solicitar perfil')+'</section><section class="surface">'+section('Seus anúncios')+(p?note('Os rascunhos ficam privados até a verificação do perfil e a análise do anúncio.')+panel.services.map(s=>'<details class="item"><summary><span>'+esc(s.title)+'</span><small>'+esc(s.submitted?'Em análise':s.reviewState==='rejected'?'Recusado':serviceStatus[s.status])+' · '+money(s.price)+'</small></summary>'+serviceActions(s)+'</details>').join('')+'<details class="item new-draft" '+(!panel.services.length?'open':'')+'><summary>Novo rascunho</summary>'+editor()+'</details>':empty('bag','Prepare seu perfil','Envie sua apresentação para começar a criar rascunhos.'))+'</section></div>'
+}function support() {
   return back+'<h1>Atendimento</h1><div class="workspace"><section class="surface">'+section('Abrir chamado')+form('tickets',input('Assunto','subject','text','minlength="4" maxlength="120"')+area('Mensagem','body',5,4000),'Enviar chamado')+'</section><section class="surface">'+section('Seus chamados')+(panel.tickets.map(t=>'<details class="item"><summary><span>#'+t.id+' · '+esc(t.subject)+'</span><small>'+esc(t.status)+'</small></summary>'+panel.replies.filter(r=>r.ticket_id===t.id).map(r=>'<div class="bubble"><strong>'+(r.staff?'Equipe Kyze':'Você')+'</strong><p>'+esc(r.body)+'</p><small>'+esc(localDate(r.created))+'</small></div>').join('')+(t.status==='Encerrado'?'':form('reply','<input type="hidden" name="id" value="'+t.id+'">'+area('Complementar chamado','body',1,4000),'Enviar complemento'))+'</details>').join('')||empty('support','Nenhum chamado aberto','Se precisar de ajuda, envie uma mensagem pelo formulário.'))+'</section></div>'
 }
 function inbox(threads,active,history) {
@@ -208,18 +420,48 @@ function inbox(threads,active,history) {
   const conversation=active?section(esc(active.title),'<button class="text-button" data-refresh>Atualizar</button>')+note(esc(active.participant))+(locationState().params.has('before')?buttonLink(routeLink('mensagens',{thread:active.id}),'Voltar às recentes'):'')+(history.more?buttonLink(routeLink('mensagens',{thread:active.id,before:history.messages[0].id}),'Mensagens anteriores'):'')+history.messages.map(m=>'<div class="bubble message '+(m.mine?'outgoing':'incoming')+'"><strong>'+(m.mine?'Você':esc(m.name))+'</strong><p>'+esc(m.body)+'</p><small>'+esc(localDate(m.created))+'</small></div>').join('')+form('messages','<input type="hidden" name="thread" value="'+active.id+'">'+area('Sua mensagem','body',1,4000),'Enviar mensagem'):empty('chat','Selecione uma conversa')
   return back+'<h1>Mensagens</h1>'+(threads.length?'<div class="inbox"><aside class="surface">'+section('Conversas')+links+'</aside><section class="surface">'+conversation+'</section></div>':empty('chat','Você ainda não tem conversas.','Abra um serviço no catálogo para falar com o profissional.',buttonLink('#catalogo','Explorar serviços '+icon('arrow'))))
 }
-const privateRoutes = ['painel','profissional','atendimento','mensagens','pedidos','seguranca']
-const titles = {pedidos:'Pedidos',servico:'Serviço',seguranca:'Segurança',recuperar:'Recuperar conta',catalogo:'Explorar',entrar:'Entrar',cadastro:'Criar conta',painel:'Minha conta',profissional:'Área profissional',atendimento:'Atendimento',mensagens:'Mensagens'}
+const privateRoutes = ['painel','profissional','atendimento','mensagens','pedidos','seguranca','favoritos','equipe']
+const titles = {pedidos:'Pedidos',servico:'Serviço',seguranca:'Segurança',recuperar:'Recuperar conta',catalogo:'Explorar',entrar:'Entrar',cadastro:'Criar conta',painel:'Minha conta',profissional:'Área profissional',atendimento:'Atendimento',mensagens:'Mensagens',favoritos:'Favoritos',equipe:'Equipe Kyze'}
 function locationState(){
   const [route,query=''] = location.hash.slice(1).split('?')
   return {route:Object.hasOwn(titles,route)?route:'catalogo', params:new URLSearchParams(query)}
 }
 function destination(route,params) {
+  if(route==='equipe'&&/^[a-f0-9]{64}$/.test(params.get('convite')||''))return 'equipe?convite='+params.get('convite')
   if(privateRoutes.includes(route))return route
-  if(/^servico\?id=[1-9]\d{0,9}$/.test(params.get('next')||''))return params.get('next')
-  return privateRoutes.includes(params.get('next'))?params.get('next'):'painel'
+  const next=params.get('next')||''
+  if(/^servico\?id=[1-9]\d{0,9}$/.test(next)||/^equipe\?convite=[a-f0-9]{64}$/.test(next))return next
+  return privateRoutes.includes(next)?next:'painel'
+}
+function filterTeamQueue(){
+  const search=(main.querySelector('[data-ticket-search]')?.value||'').trim().toLocaleLowerCase('pt-BR')
+  const status=main.querySelector('[data-ticket-filter]')?.value||'all'
+  let visible=0
+  main.querySelectorAll('.ticket-queue__item').forEach(item=>{
+    const show=(!search||item.dataset.ticketSearch.includes(search))&&(status==='all'||item.dataset.ticketStatus===status)
+    item.hidden=!show
+    if(show)visible++
+  })
+  const empty=main.querySelector('.ticket-queue__filtered')
+  if(empty)empty.hidden=visible!==0
+  const count=main.querySelector('.ticket-queue__count')
+  if(count){count.textContent=String(visible);count.setAttribute('aria-label',visible+' chamados visíveis')}
+}
+function scheduleTeamPoll(){
+  globalThis.clearTimeout?.(teamPollTimer)
+  const {route}=locationState()
+  if(route!=='equipe'||!teamAccess?.staff?.authenticated||!teamAccess.staff.permissions?.includes('moderation.queue')||teamUiState.view!=='tickets')return
+  teamPollTimer=globalThis.setTimeout(async()=>{
+    if(document.hidden){scheduleTeamPoll();return}
+    const editing=main.querySelector('.team-admin :focus')
+    const hasDraft=[...main.querySelectorAll('.team-admin input:not([type="hidden"]),.team-admin textarea')].some(field=>field.value.trim())
+    if(editing||hasDraft){scheduleTeamPoll();return}
+    await render()
+  },15000)
 }
 async function render() {
+  globalThis.clearTimeout?.(teamPollTimer)
+  cleanupControls()
   cleanupMotion()
   cleanupMotion = () => {}
   const current=++version
@@ -233,16 +475,25 @@ async function render() {
       publicCatalog ? loadCatalog(params)
         : route==='profissional' && !categories.length ? api('categories') : null
     ])
-    let account=null
+    let account=null, access={}
     if(me.user){
       if(publicCatalog) account=await api('favorite-ids').catch(()=>null)
-      else if(!['mensagens','pedidos','seguranca','recuperar','servico'].includes(route))account=await api('panel?view='+(['profissional','atendimento'].includes(route)?route:'painel'))
+      else if(route==='painel')access=await api('team/access').catch(()=>({}))
+      else if(route==='equipe')access=await api('team/access')
+      if(!['mensagens','pedidos','seguranca','recuperar','servico','equipe'].includes(route))account=await api('panel?view='+(['profissional','atendimento'].includes(route)?route:'painel'))
     }
     if(current!==version)return
-    user=me.user; panel=account
+    user=me.user; panel=account; teamAccess=access
     if(cat?.categories)categories=cat.categories
     document.querySelector('#account').textContent=user?'Minha conta':'Entrar'
     document.querySelector('#orders-nav').hidden=!user
+    const favoritesLink=document.querySelector('#favorites-nav')
+    favoritesLink.hidden=!user
+    if(user){
+      const count=account?.favorites?.length||0
+      favoritesLink.setAttribute('aria-label',count?'Favoritos, '+count+' serviços salvos':'Favoritos')
+      favoritesLink.querySelector('.favorite-count').textContent=count>0?String(count):''
+    }
     document.querySelectorAll('[data-nav]').forEach(a=>{
       if(a.dataset.nav===route)a.setAttribute('aria-current','page')
       else a.removeAttribute('aria-current')
@@ -265,6 +516,11 @@ async function render() {
       if(current!==version)return
       content=orderPage(orders)
     }
+    else if(route==='favoritos')content=panel.favorites.length?back+'<h1>Favoritos</h1>'+cards(panel.favorites):back+'<h1>Favoritos</h1>'+empty('heart','Seus serviços favoritos ficam aqui.','Use o coração no catálogo para guardar um serviço.',buttonLink('#catalogo','Explorar serviços '+icon('arrow')))
+    else if(route==='equipe'){
+      const {renderTeamPage}=await import('./team.js')
+      content=await renderTeamPage(teamAccess,params,api,teamUiState,{back,section,icon,esc,money,localDate,form,hidden,input,area,empty,buttonLink})
+    }
     else if(route==='profissional') content=professional()
     else if(route==='atendimento') content=support()
     else if(route==='mensagens'){
@@ -278,10 +534,18 @@ async function render() {
         active.unread=0
       }
       content=inbox(threads,active,history)
-    }else content=dashboard()
+    }else content=dashboard(teamAccess)
     document.title=(privateRoutes.includes(route)&&!user?'Entrar':titles[route])+' · Kyze'
     main.dataset.view=route
     main.innerHTML=content
+    if(route==='equipe')filterTeamQueue()
+    document.documentElement.dataset.teamAdmin=String(route==='equipe'&&Boolean(main.querySelector('.team-admin')))
+    cleanupControls=enhanceSelects(main)
+    if(main.classList){
+      main.classList.remove('page-enter')
+      void main.offsetWidth
+      main.classList.add('page-enter')
+    }
     const heroStage=main.querySelector?.('.hero-stage')
     if(heroStage){
       const {mountHeroScene}=await import('./motion.js')
@@ -289,8 +553,8 @@ async function render() {
       cleanupMotion=mountHeroScene(heroStage)
     }
   }catch(error){
-    if(current===version)main.innerHTML=empty('support','Não foi possível abrir esta página.',esc(error.message),'<button data-refresh>Tentar novamente</button>')
-  }finally{if(current===version)main.removeAttribute('aria-busy')}
+    if(current===version){document.documentElement.dataset.teamAdmin='false';main.innerHTML=empty('support','Não foi possível abrir esta página.',esc(error.message),'<button data-refresh>Tentar novamente</button>')}
+  }finally{if(current===version){main.removeAttribute('aria-busy');scheduleTeamPoll()}}
 }
 main.addEventListener('submit',async event=>{
   event.preventDefault()
@@ -299,7 +563,50 @@ main.addEventListener('submit',async event=>{
   if(action==='search'){location.hash=routeLink('catalogo',{...data,q:data.q.trim()});return}
   const button=formEl.querySelector('button')
   button.disabled=true
+  formEl.setAttribute('aria-busy','true')
+  announce('Processando…')
+  button.disabled=true
   try{
+    if(action==='team/enroll'){
+      const {enrollTeam}=await import('./team.js')
+      await enrollTeam(api,data)
+      teamUiState={}
+      announce('Acesso da equipe ativado.')
+      if(location.hash!=='#equipe')location.hash='#equipe';else await render()
+      return
+    }
+    if(action==='team/users/search'){
+      const result=await api('team/users?q='+encodeURIComponent(data.query||''))
+      teamUiState.searchResults=result.users
+      await render()
+      announce('Busca de contas concluída.')
+      return
+    }
+    if(action.startsWith('team/')){
+      const result=await api(action,data)
+      if(action==='team/invite')teamUiState.lastInvite=result.inviteUrl
+      if(['team/tickets/reply','team/tickets/note','team/tickets/transfer','team/tickets/resolve','team/tickets/close'].includes(action)){teamUiState.view='tickets';teamUiState.ticket=await api('team/ticket?id='+encodeURIComponent(data.ticketId))}
+      if(action==='team/tickets/release'){teamUiState.view='tickets';teamUiState.ticket=null}
+      if(action==='team/logout')teamUiState={}
+      await render()
+      announce(({
+        'team/invite':'Convite criado. Envie o link apenas à pessoa selecionada.',
+        'team/logout':'Acesso da equipe encerrado.',
+        'team/tickets/reply':'Resposta enviada ao cliente.',
+        'team/tickets/note':'Nota interna adicionada.',
+        'team/tickets/transfer':'Chamado transferido.',
+        'team/tickets/release':'Chamado devolvido à fila.',
+        'team/tickets/resolve':'Chamado marcado como resolvido.',
+        'team/tickets/close':'Chamado fechado.',
+        'team/categories':'Categorias atualizadas.',
+        'team/revoke':'Acesso revogado.',
+        'team/profiles/approve':'Perfil aprovado.',
+        'team/profiles/suspend':'Perfil suspenso.',
+        'team/services/decision':'Análise do anúncio concluída.',
+        'team/disputes/resume':'Pedido retomado.'
+      })[action]||'Operação concluída.')
+      return
+    }
     if(data.id)data.id=Number(data.id)
     if(data.thread)data.thread=Number(data.thread)
     if(action==='services'){data.price=Math.round(Number(data.price)*100);data.days=Number(data.days)}
@@ -319,18 +626,38 @@ main.addEventListener('submit',async event=>{
     const next=['order-action','rate','payment-refresh'].includes(action)?routeLink('pedidos',{tipo:params.get('tipo'),id:data.id}):action.startsWith('auth/')?'#'+destination(route,params):action==='messages'?routeLink('mensagens',{thread:data.thread}):location.hash
     if(next!==location.hash)location.hash=next
     else await render()
-    announce(({'messages':'Mensagem enviada.','tickets':'Chamado aberto.','reply':'Complemento enviado.','services':'Rascunho salvo.','auth/login':'Sessão iniciada.','auth/register':'Conta criada.','submit-service':'Enviado para publicação.','order-action':'Pedido atualizado.','rate':'Avaliação publicada.','change-password':'Senha alterada. Você pode gerar um novo código de recuperação.','logout-others':'Outras sessões encerradas.','auth/recover':'Acesso recuperado.','payment-refresh':'Situação atualizada.'})[action]||'Perfil salvo.')
+    announce(({'messages':'Mensagem enviada.','tickets':'Chamado aberto.','reply':'Complemento enviado.','services':'Rascunho salvo.','auth/login':'Sessão iniciada.','auth/register':'Conta criada.','submit-service':'Enviado para publicação.','order-action':'Pedido atualizado.','rate':'Avaliação publicada.','change-password':'Senha alterada. Você pode gerar um novo código de recuperação.','logout-others':'Outras sessões encerradas.','auth/recover':'Acesso recuperado.','payment-refresh':'Situação atualizada.','service-action':'Anúncio atualizado.'})[action]||'Perfil salvo.')
    }catch(error){
     let message=formEl.querySelector('[role="alert"]')
     if(!message){message=document.createElement('p');message.className='form-error';message.setAttribute('role','alert');button.before(message)}
     message.textContent=error.message
-  }finally{button.disabled=false}
+    announce(error.message)
+  }finally{button.disabled=false;formEl.removeAttribute('aria-busy')}
+})
+main.addEventListener('input',event=>{
+  if(event.target.matches('[data-ticket-search]')){teamUiState.queueSearch=event.target.value;filterTeamQueue()}
+})
+main.addEventListener('change',event=>{
+  if(event.target.matches('[data-ticket-filter]')){teamUiState.queueFilter=event.target.value;filterTeamQueue()}
 })
 main.addEventListener('click',async event=>{
   const button=event.target.closest('button')
   if(!button)return
   try{
-    if(button.hasAttribute('data-categories')){
+    if(button.hasAttribute('data-team-view')){
+      const view=button.dataset.teamView
+      const target=main.querySelector('[data-team-section="'+view+'"]')
+      if(!target)return
+      teamUiState.view=view
+      main.querySelectorAll('[data-team-section]').forEach(section=>{section.hidden=section!==target})
+      main.querySelectorAll('[data-team-view]').forEach(item=>{
+        const active=item.dataset.teamView===view&&item.classList.contains('team-nav__link')
+        item.classList.toggle('is-active',active)
+        if(active)item.setAttribute('aria-current','page')
+        else item.removeAttribute('aria-current')
+      })
+      target.querySelector('h2')?.focus({preventScroll:true})
+    }else if(button.hasAttribute('data-categories')){
       const all=document.querySelector('#all-categories')
       all.hidden=!all.hidden
       button.setAttribute('aria-expanded',String(!all.hidden))
@@ -339,7 +666,30 @@ main.addEventListener('click',async event=>{
     else if(button.dataset.chat){const thread=await api('conversations',{service:Number(button.dataset.chat)});location.hash=routeLink('mensagens',{thread:thread.id})}
     else if(button.hasAttribute('data-logout')){await api('logout',{});location.hash='catalogo';announce('Sessão encerrada.')}
     else if(button.dataset.favorite){await api('favorites',{id:Number(button.dataset.favorite),saved:button.dataset.saved==='true'});await render();announce('Favoritos atualizados.')}
-  }catch(error){announce(error.message)}
+    else if(button.hasAttribute('data-team-auth')){
+      const {authenticateTeam}=await import('./team.js')
+      await authenticateTeam(api)
+      await render()
+      announce('Acesso da equipe autenticado.')
+    }else if(button.dataset.teamClaim){
+      button.disabled=true
+      announce('Assumindo chamado…')
+      await api('team/tickets/claim',{ticketId:Number(button.dataset.teamClaim)})
+      teamUiState.view='tickets'
+      teamUiState.ticket=await api('team/ticket?id='+encodeURIComponent(button.dataset.teamClaim))
+      await render()
+      announce('Chamado assumido. A conversa está aberta.')
+    }else if(button.dataset.teamTicket){
+      button.disabled=true
+      announce('Abrindo conversa…')
+      teamUiState.view='tickets'
+      teamUiState.ticket=await api('team/ticket?id='+encodeURIComponent(button.dataset.teamTicket))
+      await render()
+      announce('Conversa carregada.')    }else if(button.hasAttribute('data-team-copy')){
+      await navigator.clipboard.writeText(teamUiState.lastInvite)
+      announce('Link do convite copiado.')
+    }
+  }catch(error){button.disabled=false;announce(error.message)}
 })
 window.addEventListener('hashchange',async()=>{
   await render()
@@ -348,4 +698,3 @@ window.addEventListener('hashchange',async()=>{
   window.scrollTo(0,0)
 })
 render()
-
