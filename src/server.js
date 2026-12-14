@@ -13,6 +13,7 @@ const assets = new Map([
   ['/fold.jpg',['../web/fold.jpg','image/jpeg']],
   ['/', ['../web/index.html','text/html; charset=utf-8']],
   ['/app.js',['../web/app.js','text/javascript; charset=utf-8']],
+  ['/service-images.js',['../web/service-images.js','text/javascript; charset=utf-8']],
   ['/theme.js', ['../web/theme.js','text/javascript; charset=utf-8']],
   ['/motion.js', ['../web/motion.js','text/javascript; charset=utf-8']],
   ['/team.js', ['../web/team.js','text/javascript; charset=utf-8']],
@@ -26,10 +27,12 @@ export function app(file=process.env.DATABASE_FILE||'data/kyze.sqlite') {
   installSearch(db)
   const server = http.createServer(async (req,res) => {
     res.setHeader('X-Content-Type-Options','nosniff')
+    res.setHeader('X-Frame-Options','DENY')
+    res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()')
     res.setHeader('Cache-Control','no-store')
     res.setHeader('Referrer-Policy','same-origin')
     if(production)res.setHeader('Strict-Transport-Security','max-age=31536000')
-    res.setHeader('Content-Security-Policy',"default-src 'self'; frame-ancestors 'none'; form-action 'self'; object-src 'none'; base-uri 'none'")
+    res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; form-action 'self'; object-src 'none'; base-uri 'none'")
     try {
       const url = new URL(req.url, 'http://localhost')
       if (req.method === 'GET' && assets.has(url.pathname)) {

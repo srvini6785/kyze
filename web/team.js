@@ -131,9 +131,18 @@ function renderMembers(rows,searchResults,lastInvite,role,helpers){
   const allowedRoles=role==='owner'?['admin','supervisor','moderator']:['moderator']
   const labels={admin:'Administração',supervisor:'Supervisão',moderator:'Moderação'}
   const found=searchResults.map(person=>'<article class="item"><strong>'+esc(person.name)+'</strong><small> · Conta #'+person.id+(person.professional?' · Profissional':'')+'</small>'+form('team/invite',hidden('userId',person.id)+'<label><span class="field-label">Acesso</span><select name="role" aria-label="Função da equipe">'+allowedRoles.map(item=>'<option value="'+item+'">'+labels[item]+'</option>').join('')+'</select></label>'+input('Justificativa','reason','text','minlength="3" maxlength="300"'),'Criar convite '+icon('arrow'))+'</article>').join('')
-  const memberRows=rows.map(person=>'<article class="item"><strong>'+esc(person.name)+'</strong><small> · '+esc(roleLabels[person.role]||person.role)+' · '+esc(person.state)+' · '+person.passkeys+' passkey(s)</small>'+((person.state==='active'&&(role==='owner'||(role==='admin'&&person.role==='moderator')))?form('team/revoke',hidden('userId',person.id)+input('Motivo da revogação','reason','text','minlength="3" maxlength="300"'),'Revogar acesso '+icon('arrow')):'')+'</article>').join('')
+  const memberRows=rows.map(person=>{
+    const mutable=person.state==='active'&&person.role!=='owner'&&(role==='owner'||(role==='admin'&&person.role==='moderator'))
+    const key=hidden('userId',person.id)
+    const reason=input('Motivo','reason','text','minlength="3" maxlength="300"')
+    const roles=allowedRoles.filter(r=>r!==person.role).map(r=>'<option value="'+r+'">'+labels[r]+'</option>').join('')
+    const change=role==='owner'&&mutable?form('team/role',key+'<label>Novo cargo<select name="role">'+roles+'</select></label>'+reason,'Alterar cargo'):''
+    const actions=mutable?'<details><summary>Gerenciar</summary>'+change+form('team/revoke',key+reason,'Revogar acesso')+'</details>':'Protegido'
+    return '<tr><th scope="row">'+esc(person.name)+'</th><td>'+esc(roleLabels[person.role]||person.role)+'</td><td>'+(person.state==='active'?'Ativo':'Revogado')+'</td><td>'+person.passkeys+'</td><td>'+actions+'</td></tr>'
+  }).join('')
+  const table='<div class="member-table" tabindex="0" role="region" aria-label="Membros"><table><caption>Equipe Kyze</caption><thead><tr><th>Nome</th><th>Cargo</th><th>Status</th><th>Passkeys</th><th>Ações</th></tr></thead><tbody>'+memberRows+'</tbody></table></div>'
   const invite=lastInvite?'<section class="surface"><h3>Convite de uso único</h3><p class="muted">Envie este link somente à pessoa confirmada. Ele expira em 24 horas e só pode ser usado pela conta selecionada.</p><input readonly aria-label="Link temporário do convite" value="'+esc(lastInvite)+'"><button type="button" class="secondary" data-team-copy>Copiar link</button></section>':''
-  return search+invite+(found?'<h3>Contas encontradas</h3>'+found:'')+'<h3>Equipe Kyze</h3>'+(memberRows||'<p class="muted">Nenhum membro cadastrado.</p>')
+  return search+invite+(found?'<h3>Contas encontradas</h3>'+found:'')+(memberRows?table:'<p class="muted">Nenhum membro cadastrado.</p>')
 }
 function renderAudit(rows,helpers){
   const {esc,localDate}=helpers
@@ -154,6 +163,9 @@ function dashboard(access,overview,queue,extras,helpers,state){
   if(permissions.includes('admin.categories.manage'))addView('categories','Categorias','Catálogo','grid',extras.categories?.length||0)
   if(permissions.includes('team.manage')||permissions.includes('team.invite.moderator'))addView('team','Acessos da equipe','Equipe','support',extras.members?.length||0)
   if(permissions.includes('team.audit.read'))addView('audit','Auditoria','Equipe','clock')
+  if(permissions.includes('team.users.search'))addView('users','Usuários','Equipe','search')
+  if(extras.finance)addView('finance','Financeiro','Gestão','bag',extras.finance.transfers.length)
+  if(extras.settings)addView('settings','Configurações','Gestão','grid')
   const current=views.some(item=>item.id===state?.view)?state.view:(views[0]?.id||'overview')
   const page=(id,title,description,body)=>'<section class="team-view" id="team-view-'+id+'" data-team-section="'+id+'" aria-labelledby="team-title-'+id+'"'+(id===current?'':' hidden')+'><header class="team-view__head"><p class="context">KYZE / '+esc(views.find(item=>item.id===id)?.group||'Equipe')+'</p><h2 id="team-title-'+id+'" tabindex="-1">'+title+'</h2><p>'+description+'</p></header><div class="team-view__body">'+body+'</div></section>'
   const stats=[['Contas',counts.users,icon('support')],['Profissionais ativos',counts.professionals,icon('bag')],['Perfis pendentes',counts.pendingProfiles,icon('clock')],['Anúncios publicados',counts.publishedServices,icon('grid')],['Anúncios em análise',counts.pendingServices,icon('clock')],['Chamados abertos',counts.openTickets,icon('chat')],['Pedidos em disputa',counts.disputes,icon('support')]]
@@ -166,7 +178,16 @@ function dashboard(access,overview,queue,extras,helpers,state){
   const categoryBody='<div class="team-management">'+renderCategories(extras.categories||[],helpers)+'</div>'
   const teamBody='<div class="team-management">'+renderMembers(extras.members||[],extras.searchResults||[],extras.lastInvite||'',role,helpers)+'</div>'
   const auditBody='<div class="team-list">'+renderAudit(extras.audit||[],helpers)+'</div>'
+  const finance=extras.finance
+  const financialBody=finance?'<section class="surface"><h3>Stripe · '+(finance.mode==='live'?'Produção':'Teste')+'</h3><p>'+(finance.enabled?'Integração configurada':'Configuração pendente')+'</p><p>Stripe Tax · '+(finance.taxEnabled?'Cálculo automático solicitado':'Simulação sem imposto')+'</p><p>Parcela profissional sobre o líquido · '+(finance.share?finance.share/100+'%':'Pendente')+'</p><h3>Repasses disponíveis</h3>'+
+    (finance.transfers.map(r=>'<article class="item">Pedido #'+r.id+' · bruto '+helpers.money(r.price)+helpers.form('team/transfer',helpers.hidden('id',r.id),r.started?'Conciliar repasse':'Liberar repasse')+'</article>').join('')||'<p>Nenhum repasse disponível.</p>')+
+    '<h3>Últimos eventos</h3>'+finance.recent.map(e=>'<p>'+esc(e.kind)+' · '+esc(helpers.localDate(e.created))+'</p>').join('')+'</section>':''
+  const lookup=helpers.form('team/users/search',helpers.input('Conta por nome ou ID','query','search','maxlength="80"'),'Buscar')+(extras.searchResults||[]).map(r=>'<p class="item">#'+r.id+' · '+esc(r.name)+(r.professional?' · Profissional':' · Cliente')+'</p>').join('')
   const pages=[
+    permissions.includes('team.users.search')?page('users','Usuários','Encontre uma conta por nome ou número.',lookup):'',
+    finance?page('finance','Financeiro','Repasses a partir do sétimo dia após a conclusão, com saldo disponível.',financialBody):'',
+    extras.settings?page('settings','Configurações','Ambiente e autenticação da equipe.','<section class="surface"><h3>'+esc(extras.settings.origin)+'</h3><p>'+esc(extras.settings.environment)+' · Passkey obrigatória</p><a href="#seguranca">Segurança da conta</a></section>'):'',
+
     permissions.includes('admin.overview')?page('overview','Visão geral','Resumo da operação e atalhos para as áreas do painel.',overviewBody):'',
     permissions.includes('moderation.profiles.approve')||permissions.includes('moderation.profiles.suspend')?page('profiles','Perfis profissionais','Revise cadastros e acompanhe os perfis que aguardam análise.',profileBody):'',
     permissions.includes('moderation.services.review')?page('services','Anúncios','Analise os anúncios enviados por profissionais.',serviceBody):'',
@@ -182,10 +203,12 @@ function dashboard(access,overview,queue,extras,helpers,state){
     if(!group){group={label:item.group,items:[]};groups.push(group)}
     group.items.push(item)
   })
-  const navigation=groups.map(group=>'<div class="team-nav-group"><p class="team-nav-group__label">'+group.label+'</p>'+group.items.map(item=>'<button type="button" class="team-nav__link'+(item.id===current?' is-active':'')+'" data-team-view="'+item.id+'" aria-controls="team-view-'+item.id+'"'+(item.id===current?' aria-current="page"':'')+'>'+icon(item.symbol)+'<span>'+item.label+'</span>'+(item.count===null?'':'<span class="team-nav__count">'+item.count+'</span>')+'</button>').join('')+'</div>').join('')
+  const navigation=groups.map(group=>'<details open class="team-nav-group"><summary class="team-nav-group__label">'+group.label+'</summary>'+group.items.map(item=>'<button type="button" aria-label="'+item.label+'" title="'+item.label+'" class="team-nav__link'+(item.id===current?' is-active':'')+'" data-team-view="'+item.id+'" aria-controls="team-view-'+item.id+'"'+(item.id===current?' aria-current="page"':'')+'>'+icon(item.symbol)+'<span>'+item.label+'</span>'+(item.count===null?'':'<span class="team-nav__count">'+item.count+'</span>')+'</button>').join('')+'</details>').join('')
+  const alerts=views.filter(item=>item.count>0&&['tickets','services','profiles','disputes','finance'].includes(item.id))
+  const notifications='<details class="admin-popup"><summary aria-label="Notificações">'+icon('bell')+' '+alerts.length+'</summary><div>'+(alerts.map(item=>'<button data-team-view="'+item.id+'">'+item.label+' · '+item.count+'</button>').join('')||'<p>Sem pendências</p>')+'</div></details>'
   const roleName=esc(roleLabels[role]||'Equipe Kyze')
   const logout=helpers.form('team/logout','','Sair da equipe '+icon('back'))
-  return '<div class="team-admin"><aside class="team-sidebar" aria-label="Menu da equipe"><div class="team-sidebar__brand"><img src="/simbolo.png" alt=""><div><strong>Kyze</strong><span>PAINEL DA EQUIPE</span></div></div><nav class="team-nav" aria-label="Navegação do painel">'+navigation+'</nav><div class="team-sidebar__role"><span>Acesso atual</span><strong>'+roleName+'</strong></div></aside><div class="team-content"><header class="team-header"><div class="team-header__copy">'+back+'<p class="context">OPERAÇÃO KYZE</p><h1>Painel da equipe</h1></div><div class="team-header__actions"><span class="team-role">'+roleName+'</span>'+logout+'</div></header>'+pages+'</div></div>'
+  return '<div class="team-admin"><button hidden class="team-scrim" data-menu-switch aria-label="Fechar navegação"></button><aside id="team-sidebar" class="team-sidebar" aria-label="Menu da equipe"><button class="close-admin" data-menu-switch>Fechar menu</button><div class="team-sidebar__brand"><img src="/simbolo.png" alt=""><div><strong>Kyze</strong><span>PAINEL DA EQUIPE</span></div></div><nav class="team-nav" aria-label="Navegação do painel">'+navigation+'</nav><div class="team-sidebar__role"><span>Acesso atual</span><strong>'+roleName+'</strong></div></aside><div class="team-content"><header class="team-header"><button type="button" data-menu-switch aria-controls="team-sidebar" aria-label="Alternar menu da equipe">'+icon('menu')+'</button><h1>Painel da equipe</h1><form data-action="section-search" role="search"><input type="search" data-section-search placeholder="Buscar seção" aria-label="Buscar seção" required></form><div class="team-header__actions">'+notifications+'<details class="admin-popup"><summary>'+icon('user')+roleName+'</summary><div>'+back+logout+'</div></details></div></header>'+pages+'</div></div>'
 }
 
 export async function renderTeamPage(access,params,api,state,helpers){
@@ -200,6 +223,8 @@ export async function renderTeamPage(access,params,api,state,helpers){
     permissions.includes('moderation.tickets.claim')?api('team/operators').then(value=>value.operators):Promise.resolve([]),
     state.ticket?.id?api('team/ticket?id='+encodeURIComponent(state.ticket.id)).catch(()=>null):Promise.resolve(null)
   ])
-  const extras={categories,members,audit,operators,searchResults:state.searchResults||[],lastInvite:state.lastInvite||'',ticket:selectedTicket||null,queueSearch:state.queueSearch||'',queueFilter:state.queueFilter||'all'}
+  const isOwner=overview.role==='owner'&&permissions.includes('team.manage')
+  const [finance,settings]=isOwner?await Promise.all([api('team/finance'),api('team/settings')]):[]
+  const extras={finance,settings,categories,members,audit,operators,searchResults:state.searchResults||[],lastInvite:state.lastInvite||'',ticket:selectedTicket||null,queueSearch:state.queueSearch||'',queueFilter:state.queueFilter||'all'}
   return dashboard(access,overview,queue,extras,helpers,state)
 }

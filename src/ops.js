@@ -8,7 +8,6 @@ const commands=[
   'acesso OPERADOR',
   'retomar-pedido ID MOTIVO',
   'aprovar-perfil ID REFERENCIA_KYC',
-  'vincular-carteira ID WALLET_ID_ASAAS',
   'suspender-perfil ID MOTIVO',
   'publicar ID MOTIVO',
   'devolver ID MOTIVO',
@@ -36,7 +35,7 @@ try {
     console.table(db.prepare("SELECT t.id,t.subject,c.operator FROM tickets t LEFT JOIN ticket_claims c ON c.ticket=t.id WHERE t.status<>'Encerrado'").all())
     console.log('Pedidos em mediação')
     console.table(db.prepare("SELECT r.id,r.title,r.payment,e.note FROM requests r LEFT JOIN request_events e ON e.id=(SELECT MAX(id) FROM request_events WHERE request=r.id) WHERE r.status='disputed'").all())
-    console.log('Pedidos concluídos com prazo de proteção cumprido · conferir garantia no Asaas')
+    console.log('Pedidos concluídos com prazo de proteção cumprido · conferir repasse na Stripe')
     console.table(db.prepare("SELECT r.id,a.payment_id,MAX(e.created) AS conclusao FROM requests r JOIN checkout_attempts a ON a.request=r.id JOIN request_events e ON e.request=r.id AND e.status='completed' WHERE r.status='completed' AND r.payment='paid' AND a.payment_id IS NOT NULL GROUP BY r.id,a.payment_id HAVING datetime(MAX(e.created),'+7 days')<=CURRENT_TIMESTAMP").all())
   } else {
     const id=Number(idText),reason=args.join(' ').trim()
@@ -46,11 +45,8 @@ try {
       if(action==='aprovar-perfil'){
         requireChange(db.prepare("UPDATE professionals SET status='approved' WHERE user_id=? AND status='pending'").run(id))
         db.prepare('INSERT OR REPLACE INTO kyc_refs VALUES(?,?)').run(id,reason)
-      } else if(action==='vincular-carteira'){
-        if(!/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(reason))throw Error('walletId inválido.')
-        requireChange(db.prepare("INSERT INTO seller_wallets SELECT user_id,? FROM professionals WHERE user_id=? AND status='approved' ON CONFLICT(seller) DO NOTHING").run(reason,id))
       } else if(action==='retomar-pedido'){
-        requireChange(db.prepare("UPDATE requests SET status='in_progress' WHERE id=? AND status='disputed' AND payment='paid' AND NOT EXISTS(SELECT 1 FROM request_events e WHERE e.request=requests.id AND e.note LIKE 'Asaas · %' AND e.status='disputed')").run(id))
+        requireChange(db.prepare("UPDATE requests SET status='in_progress' WHERE id=? AND status='disputed' AND payment='paid' AND NOT EXISTS(SELECT 1 FROM request_events e WHERE e.request=requests.id AND e.actor IS NULL AND e.status='disputed')").run(id))
         db.prepare("INSERT INTO request_events(request,status,note) VALUES(?,'in_progress',?)").run(id,reason)
       } else if(action==='suspender-perfil'){
         requireChange(db.prepare("UPDATE professionals SET status='suspended' WHERE user_id=? AND status='approved'").run(id))

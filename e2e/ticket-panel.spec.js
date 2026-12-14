@@ -27,10 +27,11 @@ async function mockKyze(page,claimResult='success'){
   })
 }
 
-test('assumir abre a conversa e mantém o painel utilizável de 320 a 1920 px nos dois temas',async({page})=>{
+test('assumir abre a conversa e mantém o painel utilizável de 320 a 1920 px nos dois temas',async({page},testInfo)=>{
   await mockKyze(page)
   await page.goto('/#equipe')
-  await page.getByRole('button',{name:/Atendimento/}).click()
+  if(page.viewportSize().width<=960)await page.getByRole('button',{name:'Alternar menu da equipe'}).click()
+  await page.locator('.team-nav [data-team-view="tickets"]').click()
   await page.getByRole('button',{name:'Assumir chamado 101'}).click()
   await expect(page.getByRole('heading',{name:'A conversa de teste'})).toBeVisible()
   await expect(page.getByLabel('Responder ao cliente')).toBeVisible()
@@ -40,7 +41,8 @@ test('assumir abre a conversa e mantém o painel utilizável de 320 a 1920 px no
   await expect(page.locator('html')).toHaveAttribute('data-theme','light')
   await page.locator('#theme-toggle').click()
   await expect(page.locator('html')).toHaveAttribute('data-theme','dark')
-  for(const width of [320,375,768,1024,1440,1920]){
+  const widths=/Android|iOS/.test(testInfo.project.name)?[page.viewportSize().width]:[320,375,768,1024,1440,1920]
+  for(const width of widths){
     await page.setViewportSize({width,height:900})
     const metrics=await page.evaluate(()=>({viewport:document.documentElement.clientWidth,document:document.documentElement.scrollWidth,body:document.body.scrollWidth}))
     expect(metrics.document, 'overflow horizontal no viewport '+width).toBeLessThanOrEqual(metrics.viewport)
@@ -51,13 +53,14 @@ test('assumir abre a conversa e mantém o painel utilizável de 320 a 1920 px no
 test('conflito de claim informa quem assumiu e devolve resposta visual',async({page})=>{
   await mockKyze(page,'conflict')
   await page.goto('/#equipe')
-  await page.getByRole('button',{name:/Atendimento/}).click()
+  if(page.viewportSize().width<=960)await page.getByRole('button',{name:'Alternar menu da equipe'}).click()
+  await page.locator('.team-nav [data-team-view="tickets"]').click()
   const claim=page.getByRole('button',{name:'Assumir chamado 101'})
   await claim.click()
   await expect(page.locator('#notice')).toContainText('já foi assumido por Ana E2E')
   await expect(claim).toBeEnabled()
 })
-test('landing, login e serviço não cortam conteúdo em mobile estreito nem desktop',async({page})=>{
+test('landing, login e serviço não cortam conteúdo em mobile estreito nem desktop',async({page},testInfo)=>{
   await page.route('**/api/**',async route=>{
     const url=new URL(route.request().url())
     const path=url.pathname.replace('/api/','')
@@ -76,7 +79,8 @@ test('landing, login e serviço não cortam conteúdo em mobile estreito nem des
   for(const [hash,heading] of routes){
     await page.goto('/'+hash)
     await expect(page.getByRole('heading',{name:heading})).toBeVisible()
-    for(const width of [320,375,768,1024,1440,1920]){
+    const widths=/Android|iOS/.test(testInfo.project.name)?[page.viewportSize().width]:[320,375,768,1024,1440,1920]
+  for(const width of widths){
       await page.setViewportSize({width,height:900})
       const metrics=await page.evaluate(()=>({viewport:document.documentElement.clientWidth,document:document.documentElement.scrollWidth,body:document.body.scrollWidth}))
       expect(metrics.document,'overflow horizontal em '+hash+' com '+width+' px').toBeLessThanOrEqual(metrics.viewport)
