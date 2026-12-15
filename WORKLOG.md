@@ -64,3 +64,31 @@
 - Testes locais: npm test (8/8), Playwright Chromium (3/3), npm audit (0 vulnerabilidades). Verificações E2E medem overflow em seis larguras e tema claro/escuro no painel.
 - Limitações sem validação: carga k6 em staging (k6 ausente e staging não fornecido), Firefox/WebKit/Edge e aparelhos móveis reais. Upload e compressão de imagem requerem bucket externo ainda não configurado. Não foi feita alegação de Lighthouse 90+.
 - Procedimentos de QA manual, comandos e limites estão em docs/ticket-and-service-qa.md.
+## 2026-12-10 — staging, cron e mídia de serviço
+- Criada configuração de staging separada (Worker/namespace Durable Object SQLite/binding R2) e runbook de deploy, promoção e rollback; produção explicitamente congelada.
+- Cron agendado para processar claims de chamados inativos de 24 h e instrumentado com contagem sem PII.
+- Criado pipeline R2 com assinatura de arquivo, parsing de estrutura e dimensões, remoção de EXIF e outros metadados, limites e autorização por dono. A tela de rascunho tem dropzone, previews, compressão, retry, barra de progresso, ordem, remoção e galeria responsiva.
+- Concorrência local de 25 atendentes: um claim aceito, 24 conflitos; handler agendado local limpou o claim com 25 horas. Testes de upload locais passaram (2/2).
+- Próximos passos: validar instalação de dependências/browser, rodar matriz E2E/axe, staging real, Cron ao vivo, k6, Lighthouse e auditoria.
+- Revalidação de staging. R2 recusou provisionamento com código 10042. CSP permite prévias blob apenas em imagens. Falhas no Cron passam a sinalizar erro ao agendador.
+
+## 2026-12-10 — validação real de staging
+- Staging publicou com namespace SQLite próprio. Upload de imagens no fluxo real passou usando fallback limitado em Durable Object, já que Cloudflare R2 retornou código 10042 e requer habilitação da conta.
+- k6 contra staging: 20 VUs, 281 requests, zero falhas, 280 checks aprovados, p95 666,7 ms.
+- Playwright em staging autenticou usuário de teste, criou rascunho, enviou duas imagens, reordenou/removeu, validou leitura privada e limpou rascunho.
+- Cron real observado no endpoint de saúde após frequência temporária de 1 minuto, depois voltou a 15 minutos. 25 atendentes concorrentes: 1 claim e 24 conflitos, teste repetido isoladamente.
+- npm audit sem vulnerabilidades. Matriz axe em Chromium/Firefox e teclado em Chromium/Firefox/WebKit aprovada depois de reduzir movimento e fixar esquema de cor. Matriz completa e Lighthouse ainda em execução.
+## 2026-12-10 — encerramento da validação em staging
+- Deploy final de staging db75469e-e8e6-46eb-8998-65a2a61afd21, com Cron */15 * * * *; execução remota confirmou evento em 23:45:04 UTC (released=0).
+- Playwright completo: 47 aprovados, 8 capturas ignoradas por serem referência exclusiva do Chromium Desktop; Chromium, Firefox, WebKit e emulações Pixel 7/iPhone 13 passaram.
+- axe, teclado, overflow, editor e imagem foram validados. Node serial passou 11/11; npm audit registrou zero vulnerabilidades.
+- Lighthouse staging: performance 98, acessibilidade 100, boas práticas 100, SEO 66 por noindex. LCP 1,1 s e CLS 0.
+- k6 20 VUs: 281 requisições, zero falhas, p95 666,7 ms.
+- R2 continua bloqueado pela conta Cloudflare (10042); o fallback SQLite staging passou no fluxo ponta a ponta. Produção permaneceu intacta.
+## 2026-12-10 — versão final após os testes de resiliência
+- Front-end aborta chamadas da API após 12 s, mostra mensagem de timeout em português, restaura o botão e mantém o formulário recuperável.
+- Novos E2E cobrem API indisponível, atraso/timeout, sessão expirada preservando texto e clique duplo sem duplicar login. Quatro testes passam em Chromium.
+- Matriz completa atualizada: 51 passaram, 24 ignorados intencionalmente, zero falhas. Node serial 11/11.
+- Deploy staging 00715893-eefe-4ab7-8975-4d301650eef9. Smoke remoto de login e upload com duas imagens passou.
+- k6 final: 20 VUs de pico, 281 requisições, 0 falhas, 280 checks, p95 705,29 ms.
+- Lighthouse final: Performance 99, Acessibilidade 100, Boas práticas 100, SEO 66 por noindex, LCP 1,1 s, CLS 0.

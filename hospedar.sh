@@ -10,4 +10,4 @@ if [ ! -f .env ]; then
   sed "s/^KYZE_DOMAIN=$/KYZE_DOMAIN=$domain/" .env.example > .env
 fi
 docker compose up -d --build
-printf '%s\n' 'Aplicação iniciada. O domínio e as opções do Asaas ficam em .env.'
+printf '%s\n' 'Aplicação iniciada. O domínio e as opções da Stripe ficam em .env.'

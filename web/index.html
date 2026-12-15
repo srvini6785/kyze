@@ -2,8 +2,9 @@
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
   <meta name="description" content="Encontre profissionais de design, tecnologia e criação para tirar seu projeto do papel na Kyze.">
+  <meta name="robots" content="index,follow">
   <meta name="theme-color" content="#101b32">
   <title>Explorar · Kyze</title>
   <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png">
@@ -35,9 +36,10 @@
       </div>
     </div>
   </header>
-  <main id="main" class="wrap" tabindex="-1"></main>
+  <nav id="dock" aria-label="Atalhos" hidden></nav>
+  <main id="main" class="wrap" tabindex="-1"><div class="skeleton" role="status">Carregando a Kyze…</div></main>
   <p id="notice" role="status" aria-live="polite"></p>
-  <footer><div class="wrap foot-inner"><a class="brand" href="#catalogo" aria-label="Kyze, início"><img src="/logo.png" alt="Kyze"></a><span>Marketplace de serviços digitais</span><a href="#atendimento">Atendimento ↗</a></div></footer>
+  <footer><div class="wrap foot-inner"><a class="brand" href="#catalogo" aria-label="Kyze, início"><img src="/logo.png" alt="Kyze"></a><nav aria-label="Institucional"><a href="#sobre">Sobre a Kyze</a><a href="#ajuda">Como funciona</a><a href="#legal">Central jurídica</a><a href="#privacidade">Privacidade</a><a href="#denuncia">Denunciar</a></nav><a href="#atendimento">Atendimento ↗</a></div></footer>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

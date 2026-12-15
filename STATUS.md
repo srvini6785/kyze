@@ -77,3 +77,36 @@
 - Validação local: npm test 8/8; Playwright Chromium 3/3; npm audit sem vulnerabilidades. Matriz visual inclui 320, 375, 768, 1024, 1440 e 1920 px.
 - Pendente: upload de mídia exige bucket/configuração externa; k6, outros navegadores, dispositivos reais, Lighthouse e homologação de carga em staging não foram executados.
 - Ver roteiro e execução manual em docs/ticket-and-service-qa.md.
+## Preparação de staging — 2026-12-09
+- Produção e staging terão Workers, namespaces de Durable Object SQLite, configurações e buckets R2 distintos. Produção não será publicada nesta rodada.
+- Cron de 15 minutos encaminha a limpeza de tickets ao Durable Object; a limpeza na abertura da fila permanece como recuperação.
+- Rollback da versão de produção de95056b documentado em docs/staging-and-rollback.md.
+## Continuação — mídia, staging e QA
+- Upload R2 intermediado pelo Worker: whitelist por assinatura JPEG/PNG/WebP, limite de 8 MiB por arquivo, resolução até 40 MP, remoção de metadados, 6 imagens/anúncio e 30 MiB/conta; edição de rascunho valida propriedade e estado.
+- Interface com seleção/drag-and-drop, compressão no cliente, prévias, reordenação, remoção e progresso com retry; galeria privada em rascunhos e pública somente após aprovação/publicação.
+- Staging configurado em wrangler.staging.jsonc, bucket e Worker separados; Cron de 15 min aponta ao DO; produção não foi implantada nesta rodada.
+- Testes de 25 claims concorrentes e Cron simulado passaram no SQLite local do Worker; ainda falta comprovação ao vivo no namespace de staging.
+- Configurados projetos Playwright Chromium/Firefox/WebKit, Pixel 7 e iPhone 13, axe e screenshot. Instalação dos pacotes e browsers e execução seguem em andamento.
+- Staging oferece mídia privada com limite global de 128 MiB no SQLite isolado enquanto o R2 não está ativo. Verificar em /healthz o último Cron.
+
+## 2026-12-10 — status da homologação
+- Worker de staging ativo com SQLite e imagens de teste reais; produção permanece sem alterações.
+- Cron observado no Cloudflare e restaurado ao intervalo de 15 minutos.
+- Carga de 20 usuários no k6: 281 requests, 0% falha, p95 666,7 ms.
+- Upload, reordenação, remoção e autorização de galeria passaram no staging. R2 segue pendente da habilitação da conta (código 10042).
+- npm audit 0 vulnerabilidades. axe passou em Chromium e Firefox; teclado do combobox passou em Chromium, Firefox e WebKit.
+- Aguardando matriz completa pós-ajuste, Lighthouse e confirmação de nova execução do cron de 15 minutos.
+## 2026-12-10 — encerramento da validação em staging
+- Deploy final de staging db75469e-e8e6-46eb-8998-65a2a61afd21, com Cron */15 * * * *; execução remota confirmou evento em 23:45:04 UTC (released=0).
+- Playwright completo: 47 aprovados, 8 capturas ignoradas por serem referência exclusiva do Chromium Desktop; Chromium, Firefox, WebKit e emulações Pixel 7/iPhone 13 passaram.
+- axe, teclado, overflow, editor e imagem foram validados. Node serial passou 11/11; npm audit registrou zero vulnerabilidades.
+- Lighthouse staging: performance 98, acessibilidade 100, boas práticas 100, SEO 66 por noindex. LCP 1,1 s e CLS 0.
+- k6 20 VUs: 281 requisições, zero falhas, p95 666,7 ms.
+- R2 continua bloqueado pela conta Cloudflare (10042); o fallback SQLite staging passou no fluxo ponta a ponta. Produção permaneceu intacta.
+## 2026-12-10 — versão final após os testes de resiliência
+- Front-end aborta chamadas da API após 12 s, mostra mensagem de timeout em português, restaura o botão e mantém o formulário recuperável.
+- Novos E2E cobrem API indisponível, atraso/timeout, sessão expirada preservando texto e clique duplo sem duplicar login. Quatro testes passam em Chromium.
+- Matriz completa atualizada: 51 passaram, 24 ignorados intencionalmente, zero falhas. Node serial 11/11.
+- Deploy staging 00715893-eefe-4ab7-8975-4d301650eef9. Smoke remoto de login e upload com duas imagens passou.
+- k6 final: 20 VUs de pico, 281 requisições, 0 falhas, 280 checks, p95 705,29 ms.
+- Lighthouse final: Performance 99, Acessibilidade 100, Boas práticas 100, SEO 66 por noindex, LCP 1,1 s, CLS 0.

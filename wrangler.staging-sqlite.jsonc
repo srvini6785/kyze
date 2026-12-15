@@ -1,0 +1,52 @@
+{
+  "name": "kyze-staging",
+  "main": "src/worker.js",
+  "compatibility_date": "2025-11-01",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": true,
+  "build": {
+    "command": "node scripts/build-assets.js"
+  },
+  "assets": {
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "directory": "./dist"
+  },
+  "vars": {
+    "KYZE_ENVIRONMENT": "staging",
+    "PUBLIC_ORIGIN": "https://kyze-staging.mcviniciussto.workers.dev"
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "class_name": "Marketplace",
+        "name": "MARKETPLACE"
+      }
+    ]
+  },
+  "previews": {
+    "durable_objects": {
+      "bindings": [
+        {
+          "class_name": "Marketplace",
+          "name": "MARKETPLACE"
+        }
+      ]
+    }
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "Marketplace"
+      ]
+    }
+  ],
+  "triggers": {
+    "crons": [
+      "*/15 * * * *"
+    ]
+  }
+}

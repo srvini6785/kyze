@@ -7,14 +7,19 @@
   },
   "scripts": {
     "start": "node src/server.js",
+    "build": "node scripts/build-assets.js",
+    "check": "node scripts/check.js",
     "test": "node --test",
     "test:e2e": "playwright test",
     "test:all": "npm test && npm run test:e2e"
   },
   "dependencies": {
-    "@simplewebauthn/server": "14.2.0"
+    "@simplewebauthn/server": "14.2.0",
+    "bcryptjs": "3.0.3"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.2"
+    "@axe-core/playwright": "^4.11.1",
+    "@playwright/test": "^1.65.2",
+    "lighthouse": "^13.0.3"
   }
 }

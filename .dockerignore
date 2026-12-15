@@ -6,3 +6,7 @@
 !web/**
 !logo.png
 !simbolo.png
+
+!package-lock.json
+!scripts/
+!scripts/reset-owner.js

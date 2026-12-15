@@ -1,7 +1,9 @@
 FROM node:24-bookworm-slim AS application
 WORKDIR /app
 ENV NODE_ENV=production PORT=3000 HOST=0.0.0.0 DATABASE_FILE=/app/data/kyze.sqlite
-COPY --chown=node:node package.json logo.png simbolo.png ./
+COPY --chown=node:node package.json package-lock.json logo.png simbolo.png ./
+RUN npm ci --omit=dev --ignore-scripts
+COPY --chown=node:node scripts/ ./scripts/
 COPY --chown=node:node src ./src
 COPY --chown=node:node web ./web
 RUN mkdir -p /app/data /app/backups && chown node:node /app/data /app/backups

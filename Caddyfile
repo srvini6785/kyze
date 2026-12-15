@@ -1,4 +1,7 @@
 {$KYZE_DOMAIN} {
+  tls {
+    protocols tls1.3
+  }
   encode zstd gzip
   reverse_proxy app:3000 {
     header_up X-Kyze-Client {remote_host}
