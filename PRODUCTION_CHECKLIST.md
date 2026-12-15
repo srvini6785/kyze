@@ -160,19 +160,19 @@ Dependências principais
 
 **Observe especialmente:**
 
-- `05-003` **IMPLEMENTED** Composição visual. · [05](PRODUCTION_READINESS.md#s05)
-- `05-004` **IMPLEMENTED** Posicionamento dos elementos. · [05](PRODUCTION_READINESS.md#s05)
+- `05-003` **VERIFIED** Composição visual. · [05](PRODUCTION_READINESS.md#s05)
+- `05-004` **VERIFIED** Posicionamento dos elementos. · [05](PRODUCTION_READINESS.md#s05)
 - `05-005` **IMPLEMENTED** Transições. · [05](PRODUCTION_READINESS.md#s05)
 - `05-006` **IMPLEMENTED** Animações. · [05](PRODUCTION_READINESS.md#s05)
 - `05-007` **VERIFIED** Interações. · [05](PRODUCTION_READINESS.md#s05)
-- `05-008` **IMPLEMENTED** Tipografia. · [05](PRODUCTION_READINESS.md#s05)
+- `05-008` **VERIFIED** Tipografia. · [05](PRODUCTION_READINESS.md#s05)
 - `05-009` **IMPLEMENTED** Profundidade visual. · [05](PRODUCTION_READINESS.md#s05)
 - `05-010` **IMPLEMENTED** Iluminação. · [05](PRODUCTION_READINESS.md#s05)
 - `05-011` **VERIFIED** Organização dos formulários. · [05](PRODUCTION_READINESS.md#s05)
 - `05-012` **IMPLEMENTED** Comportamento dos elementos durante a navegação. · [05](PRODUCTION_READINESS.md#s05)
 - `05-013` **IN_PROGRESS** Caso também seja fornecido um vídeo ou uma captura de tela dessa referência, utilize o material para complementar a análise. · [05](PRODUCTION_READINESS.md#s05)
 - `05-014` **IMPLEMENTED** Não copie marcas, logotipos ou elementos proprietários de terceiros. · [05](PRODUCTION_READINESS.md#s05)
-- `05-015` **IMPLEMENTED** Caso não consiga acessar a referência, registre essa limitação e desenvolva uma alternativa coerente com a identidade premium da Kyze, sem afirmar que reproduziu o conteúdo do vídeo. · [05](PRODUCTION_READINESS.md#s05)
+- `05-015` **VERIFIED** Caso não consiga acessar a referência, registre essa limitação e desenvolva uma alternativa coerente com a identidade premium da Kyze, sem afirmar que reproduziu o conteúdo do vídeo. · [05](PRODUCTION_READINESS.md#s05)
 - `05-016` **IMPLEMENTED** A autenticação deverá deixar de ser uma simples página contendo um formulário centralizado e se tornar uma experiência visual cuidadosamente desenvolvida. · [05](PRODUCTION_READINESS.md#s05)
 
 **Implemente uma experiência unificada para:**
@@ -201,7 +201,7 @@ Dependências principais
 - `05-035` **IMPLEMENTED** Redirecionamento seguro após autenticação. · [05](PRODUCTION_READINESS.md#s05)
 - `05-036` **IN_PROGRESS** As animações deverão possuir qualidade profissional, sem comprometer a velocidade ou a usabilidade. · [05](PRODUCTION_READINESS.md#s05)
 - `05-037` **IMPLEMENTED** Utilize CSS, SVG, Canvas ou recursos adicionais somente quando tecnicamente justificados. · [05](PRODUCTION_READINESS.md#s05)
-- `05-038` **IMPLEMENTED** Não adicione bibliotecas pesadas apenas para produzir efeitos visuais simples. · [05](PRODUCTION_READINESS.md#s05)
+- `05-038` **VERIFIED** Não adicione bibliotecas pesadas apenas para produzir efeitos visuais simples. · [05](PRODUCTION_READINESS.md#s05)
 
 ### Responsividade da autenticação
 
@@ -216,7 +216,7 @@ Dependências principais
 - `05-044` **VERIFIED** Desktops. · [05](PRODUCTION_READINESS.md#s05)
 - `05-045` **VERIFIED** Monitores ultrawide. · [05](PRODUCTION_READINESS.md#s05)
 - `05-046` **VERIFIED** Dispositivos com telas sensíveis ao toque. · [05](PRODUCTION_READINESS.md#s05)
-- `05-047` **IMPLEMENTED** Não simplesmente reduza proporcionalmente o design desktop. · [05](PRODUCTION_READINESS.md#s05)
+- `05-047` **VERIFIED** Não simplesmente reduza proporcionalmente o design desktop. · [05](PRODUCTION_READINESS.md#s05)
 - `05-048` **VERIFIED** Reorganize os elementos conforme o tamanho da tela. · [05](PRODUCTION_READINESS.md#s05)
 - `05-049` **BLOCKED** Garanta que o teclado virtual não sobreponha campos ou botões essenciais. · [05](PRODUCTION_READINESS.md#s05)
 - `05-050` **IMPLEMENTED** Respeite preferências de movimento reduzido e mantenha todos os fluxos funcionais mesmo quando as animações estiverem desabilitadas. · [05](PRODUCTION_READINESS.md#s05)
@@ -492,7 +492,7 @@ Dependências principais
 - `11-008` **IMPLEMENTED** Idiomas. · [11](PRODUCTION_READINESS.md#s11)
 - `11-009` **IMPLEMENTED** Avaliações reais. · [11](PRODUCTION_READINESS.md#s11)
 - `11-010` **VERIFIED** Preço. · [11](PRODUCTION_READINESS.md#s11)
-- `11-011` **IN_PROGRESS** Pacotes. · [11](PRODUCTION_READINESS.md#s11)
+- `11-011` **VERIFIED** Pacotes. · [11](PRODUCTION_READINESS.md#s11)
 - `11-012` **VERIFIED** Prazo de entrega. · [11](PRODUCTION_READINESS.md#s11)
 - `11-013` **IMPLEMENTED** Escopo. · [11](PRODUCTION_READINESS.md#s11)
 - `11-014` **IMPLEMENTED** Revisões. · [11](PRODUCTION_READINESS.md#s11)
@@ -570,9 +570,9 @@ Dependências principais
 
 - `14-002` **VERIFIED** Aguardando pagamento. · [14](PRODUCTION_READINESS.md#s14)
 - `14-003` **VERIFIED** Pagamento confirmado. · [14](PRODUCTION_READINESS.md#s14)
-- `14-004` **IN_PROGRESS** Aguardando informações. · [14](PRODUCTION_READINESS.md#s14)
+- `14-004` **VERIFIED** Aguardando informações. · [14](PRODUCTION_READINESS.md#s14)
 - `14-005` **VERIFIED** Em andamento. · [14](PRODUCTION_READINESS.md#s14)
-- `14-006` **IN_PROGRESS** Aguardando entrega. · [14](PRODUCTION_READINESS.md#s14)
+- `14-006` **VERIFIED** Aguardando entrega. · [14](PRODUCTION_READINESS.md#s14)
 - `14-007` **VERIFIED** Entregue. · [14](PRODUCTION_READINESS.md#s14)
 - `14-008` **VERIFIED** Em revisão. · [14](PRODUCTION_READINESS.md#s14)
 - `14-009` **VERIFIED** Concluído. · [14](PRODUCTION_READINESS.md#s14)
@@ -751,8 +751,8 @@ Dependências principais
 - `18-008` **IMPLEMENTED** Status. · [18](PRODUCTION_READINESS.md#s18)
 - `18-009` **IMPLEMENTED** Serviços vinculados. · [18](PRODUCTION_READINESS.md#s18)
 - `18-010` **VERIFIED** Ordem de exibição. · [18](PRODUCTION_READINESS.md#s18)
-- `18-011` **IMPLEMENTED** Pesquisa. · [18](PRODUCTION_READINESS.md#s18)
-- `18-012` **IN_PROGRESS** Filtros. · [18](PRODUCTION_READINESS.md#s18)
+- `18-011` **VERIFIED** Pesquisa. · [18](PRODUCTION_READINESS.md#s18)
+- `18-012` **VERIFIED** Filtros. · [18](PRODUCTION_READINESS.md#s18)
 - `18-013` **VERIFIED** Edição. · [18](PRODUCTION_READINESS.md#s18)
 - `18-014` **IMPLEMENTED** Ativação. · [18](PRODUCTION_READINESS.md#s18)
 - `18-015` **IMPLEMENTED** Desativação. · [18](PRODUCTION_READINESS.md#s18)
@@ -771,7 +771,7 @@ Dependências principais
 - `19-003` **IMPLEMENTED** Receita da plataforma. · [19](PRODUCTION_READINESS.md#s19)
 - `19-004` **IMPLEMENTED** Comissões. · [19](PRODUCTION_READINESS.md#s19)
 - `19-005` **IMPLEMENTED** Valores pendentes. · [19](PRODUCTION_READINESS.md#s19)
-- `19-006` **IN_PROGRESS** Valores disponíveis. · [19](PRODUCTION_READINESS.md#s19)
+- `19-006` **IMPLEMENTED** Valores disponíveis. · [19](PRODUCTION_READINESS.md#s19)
 - `19-007` **IMPLEMENTED** Repasses. · [19](PRODUCTION_READINESS.md#s19)
 - `19-008` **IMPLEMENTED** Reembolsos. · [19](PRODUCTION_READINESS.md#s19)
 - `19-009` **IMPLEMENTED** Transações. · [19](PRODUCTION_READINESS.md#s19)
@@ -1022,7 +1022,7 @@ Dependências principais
 - `28-011` **IMPLEMENTED** Requisições. · [28](PRODUCTION_READINESS.md#s28)
 - `28-012` **IN_PROGRESS** Renderizações. · [28](PRODUCTION_READINESS.md#s28)
 - `28-013` **IN_PROGRESS** Eventos. · [28](PRODUCTION_READINESS.md#s28)
-- `28-014` **IMPLEMENTED** Animações. · [28](PRODUCTION_READINESS.md#s28)
+- `28-014` **VERIFIED** Animações. · [28](PRODUCTION_READINESS.md#s28)
 - `28-015` **IN_PROGRESS** Dependências. · [28](PRODUCTION_READINESS.md#s28)
 
 **Avalie:**
@@ -2148,8 +2148,8 @@ Dependências principais
 - `36-016` **VERIFIED** Edge. · [36](PRODUCTION_READINESS.md#s36)
 - `36-017` **BLOCKED** Safari. · [36](PRODUCTION_READINESS.md#s36)
 - `36-018` **IN_PROGRESS** Navegadores mobile. · [36](PRODUCTION_READINESS.md#s36)
-- `36-019` **IMPLEMENTED** Diferencie testes em navegadores reais de testes em motores equivalentes ou dispositivos emulados. · [36](PRODUCTION_READINESS.md#s36)
-- `36-020` **IMPLEMENTED** Não declare compatibilidade com plataformas que não puderam ser verificadas. · [36](PRODUCTION_READINESS.md#s36)
+- `36-019` **VERIFIED** Diferencie testes em navegadores reais de testes em motores equivalentes ou dispositivos emulados. · [36](PRODUCTION_READINESS.md#s36)
+- `36-020` **VERIFIED** Não declare compatibilidade com plataformas que não puderam ser verificadas. · [36](PRODUCTION_READINESS.md#s36)
 - `36-021` **VERIFIED** Utilize testes de regressão visual quando tecnicamente apropriados. · [36](PRODUCTION_READINESS.md#s36)
 - `36-022` **IN_PROGRESS** Revise especialmente a nova experiência animada de autenticação em diferentes resoluções e níveis de desempenho. · [36](PRODUCTION_READINESS.md#s36)
 

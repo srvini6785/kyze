@@ -47,17 +47,6 @@ themeMedia.addEventListener?.('change', () => {
   if (document.documentElement.dataset.theme === 'system') updateThemeButton()
 })
 updateThemeButton()
-document.addEventListener?.('pointerdown', event => {
-  const target = event.target.closest('button:not(.text-button):not(.kyze-select__trigger),a.button')
-  if (!target || target.disabled) return
-  const rect = target.getBoundingClientRect()
-  target.style.setProperty('--ripple-x', (event.clientX - rect.left) + 'px')
-  target.style.setProperty('--ripple-y', (event.clientY - rect.top) + 'px')
-  target.classList.remove('ripple-active')
-  void target.offsetWidth
-  target.classList.add('ripple-active')
-  setTimeout(() => target.classList.remove('ripple-active'), 600)
-})
 document.querySelector('.skip').onclick = event => { event.preventDefault(); main.focus() }
 
 const escapeMap = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
@@ -72,6 +61,9 @@ function trustedCheckoutUrl(value,connect=false){
 }
 const localDate = value => dates.format(new Date(value.replace(' ', 'T') + 'Z'))
 const shapes = {
+  chevron:'<path d="m6 9 6 6 6-6"/>',
+  filters:'<path d="M3 7h3m4 0h11M3 17h11m4 0h3"/><circle cx="8" cy="7" r="2"/><circle cx="16" cy="17" r="2"/>',
+  mail:'<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 7 8 6 8-6"/>',
   search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
   arrow:'<path d="M5 12h14m-6-6 6 6-6 6"/>',
   diagonal:'<path d="M6 18 18 6M6 6h12v12"/>',
@@ -189,7 +181,7 @@ function enhanceSelects(root) {
     const arrow = document.createElement('span')
     arrow.className = 'kyze-select__arrow'
     arrow.setAttribute('aria-hidden', 'true')
-    arrow.textContent = '⌄'
+    arrow.innerHTML = icon('chevron')
     trigger.append(value, arrow)
     const menu = document.createElement('div')
     menu.className = 'kyze-select__menu'
@@ -199,10 +191,13 @@ function enhanceSelects(root) {
     search.placeholder = 'Buscar opção…'
     search.setAttribute('aria-label', 'Buscar em ' + label)
     search.autocomplete = 'off'
+    search.setAttribute('aria-controls', id)
     search.hidden = options.length <= 8
     const list = document.createElement('div')
+    list.addEventListener('mousedown',event=>{if(event.target.closest('[role=option]'))event.preventDefault()},{signal})
     list.className = 'kyze-select__list'
     list.id = id
+    list.tabIndex = -1
     list.setAttribute('role', 'listbox')
     list.setAttribute('aria-label', label)
     const rows = options.map((option, optionIndex) => {
@@ -236,27 +231,49 @@ function enhanceSelects(root) {
       rows.forEach(row => row.classList.remove('is-active'))
       rows[active]?.classList.add('is-active')
       trigger.setAttribute('aria-activedescendant', rows[active]?.id || '')
-      rows[active]?.scrollIntoView({block:'nearest'})
+      if(!wrapper.classList.contains('is-open'))return
+      const row=rows[active]
+      const top=row.offsetTop
+      if(top<list.scrollTop)list.scrollTop=top
+      else if(top+row.offsetHeight>list.scrollTop+list.clientHeight)list.scrollTop=top+row.offsetHeight-list.clientHeight
     }
+    const nothing=document.createElement('p')
+    nothing.className='choice-empty'
+    nothing.textContent='Nenhuma opção encontrada.'
+    nothing.setAttribute('role','status')
+    nothing.hidden=true
+    menu.append(nothing)
+    const fold=value=>value.normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase('pt-BR')
     function filter(query) {
-      const term = query.trim().toLocaleLowerCase('pt-BR')
-      rows.forEach(row => { row.hidden = !row.dataset.label.toLocaleLowerCase('pt-BR').includes(term) })
+      const term = fold(query.trim())
+      rows.forEach(row => { row.hidden = !fold(row.dataset.label).includes(term) })
+      nothing.hidden=rows.some(row=>!row.hidden)
       const selectedIndex = rows.findIndex(row => row.getAttribute('aria-selected') === 'true' && !row.hidden)
       setActive(selectedIndex >= 0 ? selectedIndex : Math.max(0, rows.findIndex(row => !row.hidden)))
     }
     function close() {
-      wrapper.classList.remove('is-open')
+      wrapper.classList.remove('is-open','by-key')
+      typeahead=''
+      clearTimeout(typeaheadTimer)
+      search.value=''
       trigger.setAttribute('aria-expanded', 'false')
       trigger.removeAttribute('aria-activedescendant')
     }
     function open() {
       if (trigger.disabled) return
       widgets.forEach(widget => { if (widget.close !== close) widget.close() })
+      const rect=trigger.getBoundingClientRect()
+      const bottom=window.innerHeight-rect.bottom-(window.innerWidth<=900?102:20)
+      const above=rect.top-110
+      const flip=bottom<220&&above>bottom
+      wrapper.classList.toggle('above',flip)
+      wrapper.style.setProperty('--room',Math.max(128,Math.min(340,flip?above:bottom))+'px')
       wrapper.classList.add('is-open')
       trigger.setAttribute('aria-expanded', 'true')
       filter(search.value)
     }
     function choose(index) {
+      if(!rows[index]||rows[index].hidden)return
       const option = options[index]
       if (!option || option.disabled) return
       native.value = option.value
@@ -274,6 +291,7 @@ function enhanceSelects(root) {
       setActive(rows.indexOf(visible[(position + direction + visible.length) % visible.length]))
     }
     function onKeydown(event) {
+      wrapper.classList.add('by-key')
       if (event.key === 'Escape') {
         if (wrapper.classList.contains('is-open')) { event.preventDefault(); close(); trigger.focus() }
       } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -294,13 +312,16 @@ function enhanceSelects(root) {
         if (wrapper.classList.contains('is-open')) choose(active)
         else open()
       } else if (event.target === trigger && event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
-        typeahead += event.key.toLocaleLowerCase('pt-BR')
+        typeahead += fold(event.key)
         clearTimeout(typeaheadTimer)
         typeaheadTimer = setTimeout(() => { typeahead = '' }, 700)
-        const found = options.findIndex((option, index) => !rows[index].hidden && option.text.trim().toLocaleLowerCase('pt-BR').startsWith(typeahead))
+        const found = options.findIndex((option, index) => !rows[index].hidden && fold(option.text.trim()).startsWith(typeahead))
         if (found >= 0) { if (!wrapper.classList.contains('is-open')) open(); setActive(found) }
       }
     }
+    wrapper.addEventListener('focusout',event=>{
+      if(event.relatedTarget&&!wrapper.contains(event.relatedTarget))close()
+    },{signal})
     trigger.addEventListener('click', () => wrapper.classList.contains('is-open') ? close() : open(), {signal})
     trigger.addEventListener('keydown', onKeydown, {signal})
     search.addEventListener('input', () => filter(search.value), {signal})
@@ -403,7 +424,7 @@ function catalog(cat,params) {
   const finder = '<form id="catalog-search" class="finder" data-action="search"><label class="query">'+icon('search')+'<input list="suggestions" autocomplete="off" name="q" aria-label="Buscar serviço ou profissional" type="search" maxlength="500" value="'+esc(q)+'" placeholder="Qual serviço você procura?"><datalist id="suggestions">'+searchHistory().map(t=>'<option value="'+esc(t)+'"></option>').join('')+'</datalist></label><div class="category-select"><select aria-label="Categoria" name="category"><option value="">Todas as categorias</option>'+options(category,entries)+'</select></div><button>Buscar '+icon('arrow')+'</button>'+advanced+'</form>'
   const filtered=Object.keys(filters).length>0
   const resultTitle = filtered?'Resultados da busca':'Serviços disponíveis'
-  return (filtered?'<h1 class="results-title">Pesquisar serviços</h1>':'<section class="hero"><div class="hero-content"><p class="hero-eyebrow"><span aria-hidden="true"></span> KYZE  /  SERVIÇOS DIGITAIS</p><h1>Encontre quem<br><em>faz acontecer.</em></h1><p>Compare serviços, combine a entrega e contrate o freelancer certo para o seu projeto.</p><a class="hero-cta" href="#profissional">Sou profissional '+icon('arrow')+'</a></div><div class="hero-stage" data-motion="off" aria-hidden="true"><div class="hero-stage__object"><span class="hero-orbit hero-orbit--one"></span><span class="hero-orbit hero-orbit--two"></span><div class="hero-glass"><span class="hero-glass__eyebrow">KYZE  /  FREELANCERS</span><div class="hero-mark"><img src="/simbolo.png" alt=""></div><span class="hero-glass__caption">Do briefing<br><strong>à entrega.</strong></span></div><span class="hero-float hero-float--top"><i></i> DESIGN · IDENTIDADE</span><span class="hero-float hero-float--bottom"><i></i> CÓDIGO · CRIAÇÃO</span></div></div></section>')+finder+
+  return (filtered?'<h1 class="results-title">Pesquisar serviços</h1>':'<section class="hero"><div class="hero-content"><p class="hero-eyebrow"><span aria-hidden="true"></span> KYZE  /  SERVIÇOS DIGITAIS</p><h1>Encontre quem<br><em>faz acontecer.</em></h1><p>Compare serviços, combine a entrega e contrate o freelancer certo para o seu projeto.</p><a class="hero-cta" href="#profissional">Sou profissional '+icon('arrow')+'</a></div><div class="hero-stage" data-motion="off" aria-hidden="true"><div class="hero-stage__object"><span class="hero-layer layer-back"></span><span class="hero-layer layer-middle"></span><div class="hero-glass"><span class="hero-glass__eyebrow">KYZE  /  FREELANCERS</span><div class="hero-mark"><img src="/simbolo.png" alt=""></div><span class="hero-glass__caption">Do briefing<br><strong>à entrega.</strong></span></div><span class="hero-float hero-float--top">'+icon('design')+' Design gráfico</span><span class="hero-float hero-float--bottom">'+icon('code')+' Desenvolvimento</span></div></div></section>')+finder+
     (filtered?'':'<section class="categories">'+section('Explore por categoria','<button class="text-button" data-categories aria-expanded="false" aria-controls="all-categories">Ver todas '+icon('arrow')+'</button>')+
     '<div class="category-grid">'+featured.filter(([value])=>entries.includes(value)).map(categoryTile).join('')+'</div><div id="all-categories" class="all-categories" hidden>'+entries.map(c=>'<a href="'+url({category:c})+'">'+esc(c)+'</a>').join('')+'</div></section>')+
     '<section class="listings">'+section(resultTitle+(cat.error?'':' <span class="result-count">'+cat.total+'</span>'),filtered?'<a class="text-button" href="#catalogo">Limpar filtros ×</a>':'')+
@@ -427,11 +448,11 @@ function auth(register,target,access={}){
   const email=input('E-mail','email','email','autocomplete="username" placeholder="voce@exemplo.com"')
   const signup=flow?!flow.registered:register
   const fields=signup?input('Nome público','name','text','autocomplete="nickname" minlength="2" maxlength="60"')+(flow?'':email)+input('Senha','password','password','autocomplete="new-password" minlength="12" maxlength="128" aria-describedby="password-help"')+'<small id="password-help">Use pelo menos 12 caracteres.</small>'+acceptance(access.docs):flow?'':email+input('Senha','password','password','autocomplete="current-password"')
-  const social=(access.providers||[]).map(p=>`<a class="provider" href="/api/identity/${p}/start"><b aria-hidden="true">${p==='apple'?icon('lock'):'G'}</b>Continuar com ${p==='apple'?'Apple':'Google'}${methodLabel(p)}</a>`).join('')
+  const social=(access.providers||[]).filter(p=>p==='apple'||p==='google').map(p=>`<a class="provider ${p}" href="/api/identity/${p}/start"><span>Continuar com ${p==='apple'?'Apple':'Google'}</span>${methodLabel(p)}${icon('diagonal')}</a>`).join('')
   const mail=form(flow?'auth/social':register?'auth/register':'auth/login',fields,signup?'Criar minha conta':flow?'Confirmar entrada com '+(flow.provider==='apple'?'Apple':'Google'):'Entrar')
   return `<div class="auth-layout">${brandArt}<section class="auth-form"><a class="back" href="#catalogo">${icon('back')}Explorar serviços</a><h1>${signup?'Criar conta':'Entrar na Kyze'}</h1>
     ${params.get('erro')?'<p role="alert">O provedor não confirmou a entrada. Tente novamente ou use seu e-mail.</p>':''}
-    ${flow?mail:social+(register&&!social?mail:`<details class="email-method" ${register?'open':''}><summary class="provider">${icon('chat')}Continuar com e-mail${methodLabel('email')}</summary>${mail}${register?'':'<a href="#recuperar">Recuperar acesso</a>'}</details>`)+`
+    ${flow?mail:social+(register&&!social?mail:`<details class="email-method" ${register?'open':''}><summary class="provider">${icon('mail')}Continuar com e-mail${methodLabel('email')}</summary>${mail}${register?'':'<a href="#recuperar">Recuperar acesso</a>'}</details>`)+`
     <p>${register?'Já tem uma conta?':'Sua primeira vez aqui?'} <a href="${esc(routeLink(register?'entrar':'cadastro',next))}">${register?'Entrar':'Criar conta'}</a></p>`}
     <small>${legalLink('privacidade','Privacidade')} · ${legalLink('termos','Termos de uso')}</small></section></div>`
 }
@@ -450,7 +471,7 @@ function dynamicFields(facets,category,values={},prefix='attr.'){
 let facets=[],suggestTimer,messageTimer,suggestGeneration=0
 const filterNames={q:'Busca',category:'Categoria',maxPrice:'Até R$',minPrice:'A partir de R$',days:'Prazo máximo',sort:'Ordem',country:'Residência',state:'Estado',region:'Região',market:'Atende',mode:'Modalidade',languages:'Idioma',availability:'Agenda',specialty:'Especialidade',subcategory:'Subcategoria',rating:'Nota mínima',verified:'Verificação',area:'Área de atuação',city:'Cidade',international:'Internacional'}
 function filtersUI(v,ordering,preferred){
-  return `<details class="search-settings"><summary>Filtros e ordenação</summary><div class="filter-grid">
+  return `<details class="search-settings"><summary>${icon('filters')}Filtros e ordenação${icon('chevron')}</summary><div class="filter-grid">
     ${selectField('Ordenar por','sort',ordering,v.sort,null)}
     ${optional('Preço mínimo (R$)','minPrice',v.minPrice,'type="number" min="1" max="1000000"')}
     ${optional('Preço máximo (R$)','maxPrice',v.maxPrice,'type="number" min="1" max="1000000"')}
@@ -469,7 +490,10 @@ function filtersUI(v,ordering,preferred){
 function profileFields(p){
   const v=panel.info||{}
   const items=[['Habilidades','skills'],['Especialidades','specialty'],['Experiência','experience'],['Portfólio público','portfolio'],['Cidade pública (opcional)','city'],['Área de atuação','area'],['Países atendidos (BR, PT, US)','markets']]
-  return `<div class="steps"><strong>${p?'2. Prepare seus anúncios':'1. Apresente seu trabalho'}</strong><progress max="3" value="${!p?0:p.status==='approved'?panel.services.some(s=>s.status==='published')?3:2:1}"></progress><small>Perfil → verificação → anúncio aprovado</small></div>
+  const published=panel.services?.some(s=>s.status==='published')
+  const step=!p?0:p.status==='approved'?(published?3:2):1
+  const guide=!p?'Apresente seu trabalho':p.status==='suspended'?'Consulte o atendimento sobre seu perfil':p.status!=='approved'?'Seu perfil está em análise':published?'Seu perfil está no catálogo':'Prepare seu primeiro anúncio'
+  return `<div class="steps"><strong>${guide}</strong><ol class="profile-progress" aria-label="Progresso profissional">${['Perfil','Verificação','Publicação'].map((label,index)=>`<li class="${index<step?'complete':''}" ${index===step?'aria-current="step"':''}><span>${index<step?'✓':index+1}</span>${label}</li>`).join('')}</ol></div>
   ${area('Apresentação profissional','bio',20,2000,p?.bio)}
   <div class="filter-grid">${items.map(([l,k])=>optional(l,k,v[k])).join('')}${geo(v)}
   ${selectField('Modalidades','mode',[...modes,['ambos','Remoto e presencial']],v.mode,'Não informado')}
@@ -764,10 +788,11 @@ async function render() {
   try {
     const publicCatalog = route === 'catalogo'
     const session = api('me')
-    const [me,cat] = await Promise.all([
+    const [me,cat,entry] = await Promise.all([
       publicCatalog ? session.catch(()=>({user:null})) : session,
       publicCatalog ? loadCatalog(params)
-        : route==='profissional' && !categories.length ? api('categories') : null
+        : route==='profissional' && !categories.length ? api('categories') : null,
+      ['entrar','cadastro'].includes(route)?api('access-options'):null
     ])
     let account=null, access={}
     if(me.user&&!me.user.must_change_password){
@@ -779,19 +804,6 @@ async function render() {
     if(current!==version)return
     user=me.user; panel=account; teamAccess=access
     if(cat?.categories)categories=cat.categories
-    document.querySelector('#account').textContent=user?'Minha conta':'Entrar'
-    document.querySelector('#orders-nav').hidden=!user
-    const favoritesLink=document.querySelector('#favorites-nav')
-    favoritesLink.hidden=!user
-    if(user){
-      const count=account?.favorites?.length||0
-      favoritesLink.setAttribute('aria-label',count?'Favoritos, '+count+' serviços salvos':'Favoritos')
-      favoritesLink.querySelector('.favorite-count').textContent=count>0?String(count):''
-    }
-    document.querySelectorAll('[data-nav]').forEach(a=>{
-      if(a.dataset.nav===route)a.setAttribute('aria-current','page')
-      else a.removeAttribute('aria-current')
-    })
     let content
     if(user?.must_change_password)content='<section class="surface forced-password"><h1>Crie sua nova senha</h1><p>Para acessar o painel, substitua a senha temporária.</p>'+form('change-password',input('Senha temporária','password','password','autocomplete="current-password"')+input('Nova senha','newPassword','password','minlength="12" maxlength="128" autocomplete="new-password"'),'Salvar e continuar')+'</section>'
     else if(route==='catalogo') content=catalog(cat,params)
@@ -806,7 +818,7 @@ async function render() {
       content=await page(route,params,{api,user,esc,back,form,hidden,optional,selectField,input,area,check,acceptance,buttonLink,geo,money,localDate,detailsList,legalLink,filesUI,routeLink})
     }
     else if(!user){
-      const access=await api('access-options')
+      const access=entry||await api('access-options')
       content=auth(route==='cadastro',destination(route,params),access)
     }
     else if(route==='seguranca'){
@@ -846,6 +858,20 @@ async function render() {
     const robots=document.head?.querySelector?.('meta[name=robots]')
     if(robots)robots.content=privateRoutes.includes(route)||['entrar','cadastro','recuperar','erro'].includes(route)?'noindex,nofollow':'index,follow'
     document.title=(privateRoutes.includes(route)&&!user?'Entrar':titles[route])+' · Kyze'
+    document.querySelector('#account').textContent=user?'Minha conta':'Entrar'
+    document.querySelector('#orders-nav').hidden=!user
+    const favoritesLink=document.querySelector('#favorites-nav')
+    favoritesLink.hidden=!user
+    if(user){
+      const count=account?.favorites?.length||0
+      favoritesLink.setAttribute('aria-label',count?'Favoritos, '+count+' serviços salvos':'Favoritos')
+      favoritesLink.querySelector('.favorite-count').textContent=count>0?String(count):''
+    }
+    document.querySelectorAll('[data-nav]').forEach(a=>{
+      if(a.dataset.nav===route)a.setAttribute('aria-current','page')
+      else a.removeAttribute('aria-current')
+    })
+    const previousView=main.dataset.view
     main.dataset.view=route
     if(route==='profissional'&&panel?.profile?.status==='approved'&&!user.must_change_password){
       content+='<section class="surface"><h2>Recebimentos</h2><p>Conecte sua conta Stripe e volte aqui para verificar o cadastro.</p>'+form('stripe/connect','','Conectar ou verificar Stripe')+'</section>'
@@ -865,16 +891,15 @@ async function render() {
     const cleanupSelects=enhanceSelects(main)
     cleanupControls=cleanupSelects
     cleanupImages=enhanceServiceImageEditor(main,announce)
-    if(main.classList){
-      main.classList.remove('page-enter')
-      void main.offsetWidth
-      main.classList.add('page-enter')
+    if(previousView&&previousView!==route&&route!=='equipe'&&!prefersReducedMotion()){
+      const target=main.querySelector?.('.auth-form')||main
+      target.animate?.([{opacity:.6,transform:'translateY(5px)'},{opacity:1,transform:'translateY(0)'}],{duration:165,easing:'cubic-bezier(.22,1,.36,1)'})
     }
     const heroStage=main.querySelector?.('.hero-stage')
-    if(heroStage){
-      const {mountHeroScene}=await import('./motion.js')
+    if(heroStage&&!prefersReducedMotion()&&window.matchMedia?.('(min-width: 821px) and (hover:hover) and (pointer:fine)').matches){
+      const {mountHeroScene}=await import('./motion.js').catch(()=>({}))
       if(current!==version)return
-      cleanupMotion=mountHeroScene(heroStage)
+      if(mountHeroScene)cleanupMotion=mountHeroScene(heroStage)
     }
   }catch(error){
     if(current===version){console.error('Page render failed',error?.name||'Error');document.documentElement.dataset.teamAdmin='false';document.querySelector('.head-actions')?.prepend?.(themeButton);main.innerHTML=empty('support',({401:'Sessão expirada',403:'403 · Acesso restrito',404:'404 · Conteúdo indisponível',500:'500 · Falha temporária'})[error.status]||'Não foi possível abrir esta página.',esc(error.message),'<button data-refresh>Tentar novamente</button> '+buttonLink(error.status===401?'#entrar':'#catalogo',error.status===401?'Entrar':'Explorar serviços'))}
@@ -980,7 +1005,6 @@ main.addEventListener('submit',async event=>{
     }
     if(data.id)data.id=Number(data.id)
     if(data.thread)data.thread=Number(data.thread)
-    if(action==='services'){data.price=Math.round(Number(data.price)*100);data.days=Number(data.days)}
     if(action==='order-action'&&data.share)data.share=Number(data.share)
     if(action==='orders'){if(data.packageIndex!==undefined)data.packageIndex=Number(data.packageIndex);data.price=Number(data.price);data.days=Number(data.days)}
     if(action==='rate')data.stars=Number(data.stars)

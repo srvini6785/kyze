@@ -1,106 +1,56 @@
-const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
+const clamp=value=>Math.min(1,Math.max(-1,value))
 
-export function mountHeroScene(stage) {
-  const object = stage?.querySelector('.hero-stage__object')
-  if (!object) return () => {}
-
-  const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-  const finePointer = window.matchMedia?.('(pointer: fine)').matches
-  const hasPointer = window.matchMedia?.('(any-pointer: fine), (any-pointer: coarse)').matches
-  if (reducedMotion || !hasPointer) return () => {}
-  stage.dataset.motion = finePointer ? 'on' : 'off'
-
-  let visible = true
-  let frame = 0
-  let pointerX = 0
-  let pointerY = 0
-  let rotationX = 0
-  let rotationY = 0
-  let touchActive = false
-
-  const animate = () => {
-    frame = 0
-    if (!visible || document.hidden) return
-
-    rotationX += (pointerY * -7 - rotationX) * 0.14
-    rotationY += (pointerX * 10 - rotationY) * 0.14
-    object.style.transform = `perspective(1100px) rotateX(${rotationX.toFixed(2)}deg) rotateY(${rotationY.toFixed(2)}deg)`
-
-    if (Math.abs(pointerY * -7 - rotationX) > 0.025 || Math.abs(pointerX * 10 - rotationY) > 0.025) {
-      frame = requestAnimationFrame(animate)
-    }
-  }
-
-  const schedule = () => {
-    if (!frame && visible && !document.hidden) frame = requestAnimationFrame(animate)
-  }
-
-  const onPointerMove = event => {
-    if (event.pointerType === 'touch' && !touchActive) return
-    const bounds = stage.getBoundingClientRect()
-    pointerX = clamp(((event.clientX - bounds.left) / bounds.width) * 2 - 1, -1, 1)
-    pointerY = clamp(((event.clientY - bounds.top) / bounds.height) * 2 - 1, -1, 1)
-    schedule()
-  }
-
-  const onPointerDown = event => {
-    if (event.pointerType !== 'touch') return
-    touchActive = true
-    onPointerMove(event)
-  }
-
-  const onPointerLeave = () => {
-    pointerX = 0
-    pointerY = 0
-    schedule()
-  }
-
-  const onPointerUp = event => {
-    if (event.pointerType === 'touch') touchActive = false
-    onPointerLeave()
-  }
-
-  const onVisibilityChange = () => {
-    stage.dataset.motion = finePointer && !document.hidden && visible ? 'on' : 'off'
-    if (document.hidden && frame) {
-      cancelAnimationFrame(frame)
-      frame = 0
-    } else {
-      schedule()
-    }
-  }
-
-  const observer = 'IntersectionObserver' in window
-    ? new IntersectionObserver(([entry]) => {
-        visible = entry.isIntersecting
-        stage.dataset.motion = finePointer && visible && !document.hidden ? 'on' : 'off'
-        if (!visible && frame) {
-          cancelAnimationFrame(frame)
-          frame = 0
-        } else {
-          schedule()
-        }
-      }, { threshold: 0.01 })
-    : null
-
-  stage.addEventListener('pointermove', onPointerMove, { passive: true })
-  stage.addEventListener('pointerdown', onPointerDown, { passive: true })
-  stage.addEventListener('pointerup', onPointerUp, { passive: true })
-  stage.addEventListener('pointercancel', onPointerUp, { passive: true })
-  stage.addEventListener('pointerleave', onPointerLeave, { passive: true })
-  document.addEventListener('visibilitychange', onVisibilityChange)
-  observer?.observe(stage)
-
-  return () => {
-    if (frame) cancelAnimationFrame(frame)
-    observer?.disconnect()
-    stage.removeEventListener('pointermove', onPointerMove)
-    stage.removeEventListener('pointerdown', onPointerDown)
-    stage.removeEventListener('pointerup', onPointerUp)
-    stage.removeEventListener('pointercancel', onPointerUp)
-    stage.removeEventListener('pointerleave', onPointerLeave)
-    document.removeEventListener('visibilitychange', onVisibilityChange)
+// Uma única leitura de geometria por quadro. Nenhum trabalho contínuo em repouso.
+export function mountHeroScene(stage){
+  const object=stage?.querySelector('.hero-stage__object')
+  if(!object)return ()=>{}
+  const active=matchMedia('(min-width:821px) and (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference)')
+  const controller=new AbortController()
+  const listener={passive:true,signal:controller.signal}
+  let frame=0,last=0,point=null,x=0,y=0,rx=0,ry=0,visible=true
+  function reset(){
+    cancelAnimationFrame(frame)
+    point=null
+    frame=last=x=y=rx=ry=0
     object.style.removeProperty('transform')
-    stage.dataset.motion = 'off'
   }
+  function draw(time){
+    frame=0
+    if(!active.matches||document.hidden||!visible||controller.signal.aborted)return reset()
+    if(point){
+      const bounds=stage.getBoundingClientRect()
+      if(!bounds.width||!bounds.height)return reset()
+      x=clamp((point.x-bounds.left)*2/bounds.width-1)*8
+      y=clamp((point.y-bounds.top)*2/bounds.height-1)*-6
+      point=null
+    }
+    const weight=1-Math.exp(-Math.min(50,last?time-last:16)/85)
+    last=time
+    rx+=(y-rx)*weight
+    ry+=(x-ry)*weight
+    if(Math.abs(y-rx)+Math.abs(x-ry)<.025){
+      rx=y;ry=x;last=0
+      if(!rx&&!ry)return reset()
+    }else frame=requestAnimationFrame(draw)
+    object.style.transform=`rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg)`
+  }
+  function schedule(){
+    if(!frame&&active.matches&&!document.hidden&&visible)frame=requestAnimationFrame(draw)
+  }
+  function leave(){point=null;x=y=0;schedule()}
+  stage.addEventListener('pointermove',event=>{
+    if(event.pointerType==='touch'||!active.matches)return
+    point={x:event.clientX,y:event.clientY}
+    schedule()
+  },listener)
+  stage.addEventListener('pointerleave',leave,listener)
+  stage.addEventListener('pointercancel',leave,listener)
+  document.addEventListener('visibilitychange',reset,listener)
+  active.addEventListener('change',reset,listener)
+  const observer=typeof IntersectionObserver==='function'?new IntersectionObserver(([entry])=>{
+    visible=entry.isIntersecting
+    if(!visible)reset()
+  }):null
+  observer?.observe(stage)
+  return ()=>{controller.abort();observer?.disconnect();reset()}
 }

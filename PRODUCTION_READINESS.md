@@ -2,21 +2,70 @@
 
 **Decisão em 15/12/2026 — manter em validação.** A implementação local passou nos ensaios descritos abaixo. Ainda há requisitos parciais e integrações sem homologação. Nenhuma mudança foi enviada à produção. Nenhuma cobrança real foi criada.
 
+## Revisão de interface e dos fluxos de contratação em 15/12/2026
+
+A lista completa continua em [PRODUCTION_CHECKLIST.md](PRODUCTION_CHECKLIST.md). Os dados, acessos e decisões de terceiros estão em [CONFIGURACAO_FINAL.md](CONFIGURACAO_FINAL.md). Os testes abaixo usam contas, anúncios e pagamentos de laboratório.
+
+| Área | O que mudou | Evidência e limite |
+| --- | --- | --- |
+| Acesso | Uma coluna de ações com Google e Apple quando habilitados, e-mail recolhido, indicação do último método e atalhos legais. A arte e o formulário mudam de posição em telas estreitas. | Links e retornos locais, respostas controladas, teclado e largura de 320 px. O Reel permaneceu indisponível. A composição usa o resumo enviado e os elementos da Kyze. A autenticação externa depende dos aplicativos OAuth. |
+| Catálogo | O cabeçalho mantém altura durante a rolagem. A busca tem menu que escolhe o lado com mais espaço, filtra sem acento e informa quando não há opção. O foco volta ao controle após cancelar ou selecionar. | `e2e/interaction.spec.js` cobre a troca de foco, Enter sem resultado, Escape, Tab, o último item de uma lista longa, cabeçalho e atalhos. `web/motion.js` acompanha o ponteiro fino, interrompe o trabalho fora da tela e descarrega observadores ao sair. A preferência por menos movimento desativa o efeito. |
+| Busca e ofertas | Índices de perfil e atributos da oferta, termos internacionais, busca literal e outros termos normalizados antes de paginar. Pacote básico e até duas opções adicionais, com preço, prazo, escopo e revisões. | `test/production.test.js` confere a alteração do índice e rejeita preços incompatíveis. `e2e/production.spec.js` salva e reabre a oferta, seleciona um pacote na compra e verifica os dados da contratação. |
+| Pedido e gestão | A espera de informações impede a entrega até a resposta do contratante. Edições de categoria e de solicitações administrativas levam a versão lida na tela. | A suíte Node confere autorização, duplicidade, sequência das ações e conflito de versões. As páginas de administração exibem filtros de categoria e saldo em BRL sob demanda. |
+| Pagamentos | Reserva, estornos identificados por operação, eventos repetidos e consulta de disponível e pendente por moeda e ambiente. | `test/stripe-recovery.test.js` e `test/production.test.js` usam eventos assinados localmente e respostas simuladas. Ainda é necessário homologar o ciclo real. O painel não inicia um segundo estorno complementar depois de um parcial. Nunca trate o retorno do navegador como recibo. |
+
+### Carregamento com cache vazio
+
+Comparação local com Chrome, latência configurada em 562,5 ms, download de 180.000 bytes/s e upload de 84.375 bytes/s. O celular emulado tem 390 × 844 px, densidade 2 e CPU limitada em 4 vezes. O desktop tem 1440 × 900 px e CPU sem limitação. A página foi recarregada a cada caso. A interação abre filtros ou expande o formulário.
+
+| Página | LCP anterior | LCP medido após ajustes | CLS anterior e após ajustes | Maior evento após ajustes |
+| --- | ---: | ---: | ---: | ---: |
+| Catálogo no celular | 5.632 ms | 4.528 ms | 0 e 0 | 120 ms |
+| Catálogo no desktop | 5.064 ms | 4.480 ms | 0 e 0 | 112 ms |
+| Login no celular | 5.056 ms | 4.532 ms | 0 e 0 | 72 ms |
+| Login no desktop | 4.772 ms | 3.176 ms | 0 e 0 | 80 ms |
+
+São amostras de uma execução por cenário. O carregamento de módulos e o CSS começam juntos, e a tela de entrada consulta a sessão e os métodos de acesso em paralelo. Uma versão intermediária deslocava o rodapé em 390 px, com CLS de 0,126. O cartão e o estado de carregamento passaram a reservar o mesmo espaço. As medidas da tabela foram colhidas após essa correção, antes dos ajustes finais nos painéis e nos ícones. As durações dos eventos oscilam entre execuções. Não há INP de campo nem evidência de atendimento à meta de LCP de 2,5 s nessa rede.
+
+### Evidências visuais
+
+`scripts/visual-review.js` intercepta o tráfego do Chrome, carrega os arquivos compilados e usa o adaptador do Worker com SQLite e perfis sintéticos. São 26 rotas ou abas em seis larguras no tema claro e mais duas larguras no tema escuro. As capturas de 390 e 1366 px e as medidas ficam em `tmp/review`. Cada largura faz uma navegação nova. Verificar a largura da página não garante a leitura de todo o conteúdo nem cobre todos os diálogos, textos, contas ou estados possíveis.
+
+O primeiro teste de teclado contava também as opções dos filtros de país. A asserção passou a consultar a lista da categoria. O teste detectou ainda que a própria lista rolável retinha o foco. Agora a lista usa o foco do controle e Tab avança para o próximo campo. As duas imagens de referência foram comparadas lado a lado antes de serem atualizadas. O catálogo mostra a nova arte e a busca. O editor mostra o andamento do perfil em três etapas.
+
+Na rodada final no Chrome 158.0.8127.110, as **208 visitas** abriram com o estado de sessão esperado. O script gerou 104 capturas nos dois temas. Não ocorreram erros de página ou de resposta HTTP, rolagem horizontal no documento acima de 1 px ou URLs duplicadas na mesma navegação. A maior soma de deslocamentos sem entrada recente observada foi **0,0198** com arredondamento para cima. Essa medição se limita ao intervalo observado em laboratório. As métricas de pintura abaixo usam apenas as duas larguras com espera adicional para as capturas, sem limitação de rede.
+
+| Largura | Visitas | LCP no percentil 75 | Maior LCP | Maior soma de deslocamentos | Maior memória JS observada | Consultas SQL por visita |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 390 px | 52 | 272 ms | 540 ms | 0,0184 | 19,6 MB | 1 a 59 |
+| 1366 px | 52 | 412 ms | 1.172 ms | 0,0078 | 21,5 MB | 1 a 59 |
+
+Os tempos variam com a carga da máquina. O adaptador em memória evita a rede real. O máximo de memória informado pelo Chrome é uma amostra por página. O ensaio não permite concluir que a aplicação está livre de vazamentos ou de consultas SQL repetidas.
+
+### Próximas verificações
+
+1. Priorizar a redução do LCP em rede lenta. Medir transferência de CSS, imagens e JavaScript com a compressão e o cache de borda de um ambiente autorizado. Repetir as medições e registrar percentis em uma amostra representativa.
+2. Ampliar os testes de diálogos, leitores de tela, teclados virtuais, abandono do fluxo de login e recuperação de formulário. Conferir aparelhos e motores que não estavam instalados.
+3. Exercitar a restauração de banco e índices em uma cópia isolada, as disputas, um segundo estorno parcial e as falhas entre a resposta da Stripe e a gravação local. Conferir os eventos com os extratos de teste.
+4. Resolver as pendências de configuração e aprovação com os responsáveis. Repetir a validação no ambiente integrado antes de uma decisão de lançamento.
+
 ## Resultado e reprodução
 
 As siglas na matriz abaixo apontam para estes ensaios. Os testes criam dados isolados. As jornadas de navegador usam `e2e/setup.js`, servidor em loopback, diretório temporário e credenciais de teste separadas. O conjunto inclui testes de interface com respostas controladas e jornadas com o servidor Node real. Os totais de navegadores se sobrepõem.
 
 | Ensaio | Resultado observado | Cobertura e limite |
 | --- | --- | --- |
-| U · `node --test` | 30 passaram, zero falhas ou ignorados | Unidade e integração na mesma suíte. `test/production.test.js` inclui FTS, contrato, revisão documental, medidas, estornos, JWT, anexos e instalação inicial. `test/marketplace.test.js` e `test/worker.test.js` exercitam persistência, sessões, permissões e filas. Demais casos cobrem imagens, paleta, migrações, Stripe e concorrência. |
+| U · `node --test` | 34 passaram, zero falhas ou ignorados | Unidade e integração na mesma suíte. `test/production.test.js` inclui FTS, contrato, revisão documental, medidas, estornos, JWT, anexos e instalação inicial. `test/marketplace.test.js` e `test/worker.test.js` exercitam persistência, sessões, permissões e filas. Demais casos cobrem imagens, paleta, migrações, Stripe e concorrência. |
 | E · `e2e/production.spec.js` | Quatro jornadas aprovadas no Chrome, Edge e Chrome com perfil Pixel 7 | Rotas públicas, cadastro, perfil, rascunho, suporte, busca, contratação, avisos, cancelamento sem pagamento, exportação, pedido de exclusão, recuperação e recusa de acesso. Aprovação do vendedor preparada no banco de teste. |
 | V · `e2e/accessibility.spec.js`, `kyze-panels.spec.js`, `layout-regression.spec.js` e `ticket-panel.spec.js` | Chrome desktop, duas referências visuais e temas claro e escuro. Subconjunto de três casos de atendimento e layout também passou no Edge e no Pixel emulado | Teclado, contraste, axe, painel, prévia, campos longos, imagens, chamados e atribuição simultânea. Parte das respostas de interface é controlada nos testes. |
 | R · `e2e/resilience.spec.js` | Quatro casos aprovados | API indisponível, demora, sessão expirada e duplo clique. Verifica mensagens, preservação de dados e desbloqueio do formulário. |
-| D · `e2e/diagnostics.spec.js` | Login com rede limitada e impressão no Chrome. Segundo teste com provedores habilitados por resposta controlada em 320 px | Na medição do Chrome de 15/12, LCP 2.268 ms, CLS 0, duração de interação observada 24 ms. Amostra de laboratório, sem INP de campo. Perfil 390 × 844, latência 100 ms, 200.000 bytes/s de download e CPU 2× mais lenta. PDF em memória com assinatura PDF e 43.952 bytes. |
-| B · `npm run build` e `node scripts/production-smoke.js` | Build com `NODE_ENV=production` aprovado. 12 arquivos conferidos, 10 rotas testadas e 48 consultas em quatro páginas sobre 96 ofertas em uma rodada de 3.097 ms | SQLite em memória e adaptador do Worker, integridade e chaves estrangeiras sem problemas nessa base, origens inválidas recusadas, HTTPS simulado e cache privado desabilitado. Cadastro barrado antes da liberação, aceite obsoleto recusado, abertura de sessão, cookies seguros, área privilegiada negada, logout e geração local dos dois redirecionamentos OAuth verificados sem contatar os provedores. Não mede a infraestrutura da Cloudflare. |
+| D · `e2e/diagnostics.spec.js` | Login com rede limitada e impressão no Chrome. Segundo teste com provedores habilitados por resposta controlada em 320 px | Na medição final do Chrome de 15/12, LCP 2.548 ms, CLS 0, duração de interação observada 24 ms. Amostra de laboratório, sem INP de campo. Perfil 390 × 844, latência 100 ms, 200.000 bytes/s de download e CPU 2× mais lenta. PDF em memória com assinatura PDF e 44.176 bytes. |
+| B · `npm run build` e `node scripts/production-smoke.js` | Build com `NODE_ENV=production` aprovado. 12 arquivos conferidos, 10 rotas testadas e 48 consultas em quatro páginas sobre 96 ofertas em uma rodada final de 6.736 ms | SQLite em memória e adaptador do Worker, integridade e chaves estrangeiras sem problemas nessa base, origens inválidas recusadas, HTTPS simulado e cache privado desabilitado. Cadastro barrado antes da liberação, aceite obsoleto recusado, abertura de sessão, cookies seguros, área privilegiada negada, logout e geração local dos dois redirecionamentos OAuth verificados sem contatar os provedores. Não mede a infraestrutura da Cloudflare. |
 | S · `npm run check` | Sintaxe e verificações básicas aprovadas | `scripts/check.js` confere arquivos JS, marcadores de conflito e alguns padrões de chaves. O projeto não tem compilação TypeScript nem lint dedicado. Houve também uma busca por padrões de chaves privadas, Stripe e GitHub em 59 arquivos de código e configuração, sem correspondências. A verificação não equivale a auditoria completa de segredos. |
 
-Na rodada completa de 15/12, **23 de 23** casos passaram no Chrome instalado, com Playwright em modo sem interface. Houve **9 de 9** no Edge instalado e **9 de 9** no perfil Pixel 7 do Chrome nos arquivos production, ticket-panel e diagnostics. Após a correção do seletor de arquivos, o caso adicional de abertura do editor e anexo passou no Edge e no perfil Pixel 7. A execução completa no Chrome voltou a passar sem atualizar as imagens de referência. Ambos os navegadores instalados usam Chromium. Firefox, WebKit, Safari, iPhone e Android físico permanecem sem confirmação. Os executáveis adicionais do Playwright não estavam acessíveis neste ambiente.
+A revisão final local aprovou **34 de 34** testes Node, **28 de 28** casos no Chrome, **15 casos distintos** no Edge em duas execuções com dois testes sobrepostos e **15 de 15** no perfil Pixel 7 do Chrome. A suíte do Edge cobriu 13 casos e depois quatro casos, incluindo duas repetições do login e os estados dos painéis. As suítes se sobrepõem entre navegadores. As referências do catálogo e do editor passaram novamente sem nova gravação. A validação estática conferiu 58 arquivos JavaScript. O build de produção foi comparado com os arquivos atuais e o ensaio local seguinte passou nas 10 rotas com 12 arquivos, 48 consultas e integridade confirmada. A resposta 503 na recusa de configuração ausente foi intencional.
+
+Ambos os navegadores instalados usam Chromium. Firefox, WebKit, Safari, iPhone e Android físico permanecem sem confirmação. Os executáveis adicionais do Playwright não estavam acessíveis neste ambiente.
 
 Para repetir no PowerShell com Node 24.15 ou superior, a partir da raiz do projeto e com as dependências instaladas, use um ambiente descartável sem segredos de produção.
 
@@ -28,13 +77,19 @@ npm.cmd run build
 Remove-Item Env:NODE_ENV
 node scripts/production-smoke.js
 $env:KYZE_CHROME='C:\Program Files\Google\Chrome\Application\chrome.exe'
+node scripts/visual-review.js
+node scripts/cold-review.js after
 npm.cmd run test:e2e -- --project="Chromium Desktop" --workers=1
-npm.cmd run test:e2e -- production.spec.js ticket-panel.spec.js diagnostics.spec.js --project="Pixel 7 Android" --workers=1
+npm.cmd run test:e2e -- production.spec.js ticket-panel.spec.js diagnostics.spec.js layout-regression.spec.js:39 interaction.spec.js panel-states.spec.js --project="Pixel 7 Android" --workers=1
 $env:KYZE_CHROME='C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
-npm.cmd run test:e2e -- production.spec.js ticket-panel.spec.js diagnostics.spec.js --project="Chromium Desktop" --workers=1
+npm.cmd run test:e2e -- production.spec.js ticket-panel.spec.js diagnostics.spec.js layout-regression.spec.js:39 interaction.spec.js panel-states.spec.js --project="Chromium Desktop" --workers=1
 ```
 
 ### Falhas encontradas durante a execução
+
+- A comparação de arquivos do build detectou que o CSS e os ícones de autenticação tinham sido editados durante a revisão. Foi gerado outro build com os arquivos atuais. A checagem de integridade voltou a passar nos 12 arquivos.
+- Uma rodada emulada de cadastro ultrapassou o tempo de espera para abrir a conta após o login. A execução posterior do conjunto no Pixel 7 emulado passou nos 15 casos, inclusive o cenário de cadastro.
+- Durante uma rodada prolongada, a sessão sintética expirou e as rotas privadas exibiram a tela de entrada. Essa rodada foi descartada. O script de revisão passou a preparar a validade das sessões antes de cada visita no SQLite em memória e a falhar se o usuário esperado não estiver ativo. A política de sessão da aplicação permaneceu intacta.
 
 - As primeiras execuções detectaram um erro de sintaxe em uma consulta e incompatibilidade de testes antigos com a assinatura de aceite e a opção de e-mail recolhida. O código e os clientes de teste passaram a usar os contratos atuais. Nenhum teste foi desabilitado.
 - A execução paralela apresentou estouro de tempo nos painéis e divergência visual da página inicial. A paleta e a composição foram revistas. As referências da abertura e do editor foram atualizadas após inspeção e depois comparadas em execução sem atualização de imagens. Isso estabelece uma nova referência visual.
@@ -119,7 +174,7 @@ src/discovery.js, src/account.js e web/app.js. Residência e mercados separados,
 
 **11 · Anúncio**
 
-web/app.js, src/api.js e src/requests.js. Galeria, condições, profissional, revisões, contato, favoritos e denúncia. E testa abrir e contratar. Um pacote contratável por anúncio. Variações com preço próprio exigem anúncios separados.
+web/app.js, src/api.js e src/requests.js. Galeria, condições, profissional, revisões, contato, favoritos e denúncia. E testa abrir e contratar. Opção básica e até duas adicionais por anúncio. A escolha altera total e prazo antes da confirmação. U e E verificam a seleção e os dados congelados do pacote.
 
 <a id="s12"></a>
 
@@ -137,7 +192,7 @@ src/account.js, src/discovery.js, web/app.js e src/api.js. Biografia, imagens, p
 
 **14 · Pedidos**
 
-src/requests.js, src/governance.js, src/api.js e web/app.js. Cópia imutável, participantes, eventos, entrega, revisão, conclusão e disputa. Pagamento tem estado próprio. U testa condições, repetição e eventos assinados. E cobre solicitação e cancelamento antes de cobrança.
+src/requests.js, src/governance.js, src/api.js e web/app.js. Cópia imutável, participantes, eventos, entrega, revisão, conclusão e disputa. Pagamento tem estado próprio. O cliente vê se deve responder ao profissional ou aguardar a entrega. A interface de ambos os participantes é testada em `e2e/panel-states.spec.js`. U testa condições, repetição e eventos assinados. E cobre solicitação e cancelamento antes de cobrança.
 
 <a id="s15"></a>
 
@@ -161,13 +216,13 @@ src/team.js, src/operations.js, web/team.js e web/pages.js. Indicadores, modera�
 
 **18 · Taxonomia**
 
-src/discovery.js, src/operations.js, src/team.js e web/pages.js. Categoria, hierarquia, atributos, ordem e desativação preservando vínculos. U testa categoria inativa, filtro de resolução, regras de hierarquia, registro imutável da edição e a propagação de campos e ordem ao catálogo. Migração real ainda requer ensaio.
+src/discovery.js, src/operations.js, src/team.js e web/pages.js. Categoria, hierarquia, atributos, ordem e desativação preservando vínculos. U testa categoria inativa, filtro de resolução, regras de hierarquia, registro imutável da edição e a propagação de campos e ordem ao catálogo. A busca e o filtro por situação estão cobertos em `e2e/panel-states.spec.js`. Migração real ainda requer ensaio.
 
 <a id="s19"></a>
 
 **19 · Financeiro**
 
-src/stripe.js, src/requests.js, src/operations.js e web/pages.js. Stripe Checkout e Connect preservados. Transações, comissão, líquido, repasse e reserva de reembolso integral ou parcial em disputa elegível. U cobre assinatura, repetição e falha em ambiente controlado. Saldo local não substitui a conciliação na Stripe. Sem cobrança real.
+src/stripe.js, src/requests.js, src/operations.js e web/pages.js. Stripe Checkout e Connect preservados. Transações, comissão, líquido, repasse e reserva de reembolso integral ou parcial em disputa elegível. U cobre assinatura, repetição e falha em ambiente controlado. A consulta de saldo em BRL exige o proprietário. U testa modo, moeda, acesso e indisponibilidade. A interface foi testada com retorno simulado. Conferir o saldo com a Stripe na homologação. Sem cobrança real.
 
 <a id="s20"></a>
 
@@ -509,7 +564,7 @@ Matriz associada por seção aos 1.755 identificadores. VERIFICADO no texto dest
 
 **43 · Git**
 
-Trabalho local na branch codex/refine-kyze-experience. GitHub consultado via comparação remota. Sem permissão para atualizar .git, criar commits ou sincronizar referências. Detalhes adiante.
+Trabalho local na branch codex/refine-kyze-experience. GitHub consultado via comparação remota. A pasta .git está em modo de leitura nesta sessão. Detalhes adiante.
 
 <a id="s44"></a>
 
@@ -558,13 +613,61 @@ A redação inicial considera a [LGPD](https://www.planalto.gov.br/ccivil_03/_at
 
 ## Git e estado da lista
 
-O diretório já tinha alterações rastreadas e arquivos novos, inclusive a migração prévia de gateway. O HEAD local era `4ee3622`. A [main consultada](https://github.com/srvini6785/kyze/commit/099544a2d7dc738c8e8b0b88f648e1e7840d8502) estava em `099544a` e a branch remota em `a48b706`, um commit atrás da main. A consulta não atualiza o índice local. `git fetch` não pôde gravar `.git/FETCH_HEAD`. `git diff --check` passou nos diretórios de código verificados. Não houve reset, commit, push, merge nem publicação. Separar mudanças prévias, aplicação, migrações, testes e documentação antes de sincronizar a branch e validar novamente o resultado combinado.
+A leitura local mais recente mostrou a branch `codex/refine-kyze-experience` em `bab688d`, com um commit à frente da referência local `origin/codex/refine-kyze-experience` (`4ee3622`). Esse commit já estava no histórico quando a situação foi conferida após as alterações. A referência local não confirma o estado atual do GitHub. A tentativa de `git fetch` não pôde gravar `.git/FETCH_HEAD`. O diretório de metadados Git está disponível somente para leitura nesta sessão. Nenhuma publicação, sincronização ou alteração do histórico foi feita por esta revisão.
+
+### Comandos para o proprietário do repositório
+
+Execute no PowerShell com acesso de escrita ao repositório. Confirme o nome da branch, examine o conteúdo e pare se aparecerem mudanças de outra tarefa ou se o índice já estiver preparado com outros arquivos. Para um arquivo compartilhado com outras mudanças, selecione apenas as partes relevantes com `git add -p`. Não inclua o arquivo de revisão compactado, artefatos temporários ou segredos.
+
+```powershell
+Set-Location -LiteralPath 'C:\Users\Occds Santos\Desktop\kyze'
+git status -sb
+git log -1 --oneline
+git diff --stat
+git diff --check
+git diff --cached --stat
+
+git add -- web/app.js web/index.html web/motion.js web/style.css web/theme.js
+git diff --cached --check
+git diff --cached --stat
+git commit -m "feat: melhora acesso, catálogo e navegação responsiva da Kyze"
+
+git add -- scripts/cold-review.js scripts/visual-review.js e2e/interaction.spec.js e2e/panel-states.spec.js
+git add -- e2e/__screenshots__/Chromium-Desktop/kyze-catalog-desktop.png e2e/__screenshots__/Chromium-Desktop/kyze-service-editor.png
+git diff --cached --check
+git diff --cached --stat
+git commit -m "test: cobre navegação, estados dos painéis e estabilidade visual"
+
+git add -- CONFIGURACAO_FINAL.md PRODUCTION_READINESS.md PRODUCTION_CHECKLIST.md
+git diff --cached --check
+git diff --cached --stat
+git commit -m "docs: registra evidências, limites e configuração da Kyze"
+```
+
+Para avaliar a sincronização, confira se os commits terminaram e se a árvore está limpa. Atualize as referências e leia as diferenças.
+
+```powershell
+git status -sb
+git fetch origin
+git log --left-right --oneline HEAD...origin/codex/refine-kyze-experience
+git log --left-right --oneline HEAD...origin/main
+```
+
+Se for integrar as mudanças revisadas, permaneça na branch de trabalho. Execute um merge de cada vez e pare em qualquer erro.
+
+```powershell
+git merge --no-edit origin/codex/refine-kyze-experience
+git merge --no-edit origin/main
+git diff --name-only --diff-filter=U
+```
+
+Em caso de conflito, confira as duas versões de cada arquivo listado, edite, prepare cada resolução com `git add -- caminho-do-arquivo` e confira `git diff --cached --check`. Use `git merge --continue` somente com o conflito resolvido. Repita todos os testes da seção de reprodução no resultado integrado. A publicação remota é uma decisão separada.
 
 | Estado | Linhas | Interpretação |
 | --- | ---: | --- |
-| VERIFIED | 406 | Evidência de verificação no escopo da matriz |
-| IMPLEMENTED | 1.052 | Código, controle ou minuta disponível. Falta validação individual completa |
-| IN_PROGRESS | 258 | Cobertura parcial, avaliação ampla ou cenário ainda aberto |
+| VERIFIED | 420 | Evidência de verificação no escopo da matriz |
+| IMPLEMENTED | 1.043 | Código, controle ou minuta disponível. Falta validação individual completa |
+| IN_PROGRESS | 253 | Cobertura parcial, avaliação ampla ou cenário ainda aberto |
 | BLOCKED | 39 | Dependência externa, referência indisponível ou restrição do ambiente |
 
-A contagem inclui exemplos, condições e orientações do texto original. Ela não representa 1.755 funções independentes. Os pontos parciais e os bloqueios impedem declarar a plataforma pronta para operação comercial.
+A contagem preserva 1.558 textos distintos e 197 repetições nos respectivos contextos, inclusive exemplos, condições e orientações. Ela não representa 1.755 funções independentes. Os pontos parciais e os bloqueios impedem declarar a plataforma pronta para operação comercial.

@@ -55,8 +55,11 @@ const pages=[
   [3,'equipe',...['legal','cases','registry','taxonomy','ledger','audit','evidence&id=1'].map(t=>'governanca?tab='+t)]
 ]
 try{
-  for(const [width,height,scale] of [[1366,850,1],[390,844,2],[768,1024,2],[1024,768,2],[320,700,1],[3440,1440,1]]){
-    const context=await browser.newContext({viewport:{width,height},hasTouch:scale===2,deviceScaleFactor:scale,reducedMotion:'reduce'})
+  for(const [width,height,scale,colorScheme='light'] of [
+    [1366,850,1],[390,844,2],[768,1024,2],[1024,768,2],[320,700,1],[3440,1440,1],
+    [1366,850,1,'dark'],[390,844,2,'dark']
+  ]){
+    const context=await browser.newContext({colorScheme,viewport:{width,height},hasTouch:scale===2,deviceScaleFactor:scale,reducedMotion:'reduce'})
     await context.route('**/*',async route=>{
       const req=route.request()
       if(new URL(req.url()).origin!==origin)return route.abort()
@@ -78,28 +81,38 @@ try{
       })
       let i=0
       for(const route of routes){
+        // Só há sessões sintéticas neste banco em memória. Cada nova visita começa autenticada para o perfil selecionado.
+        if(actor){
+          db.prepare('UPDATE sessions SET expires=?').run(Date.now()+600000)
+          if(actor===3)db.prepare('UPDATE team_sessions SET expires=?').run(Date.now()+600000)
+        }
         const before=queries,start=performance.now()
         const urls=[]
         const log=req=>urls.push(req.url().slice(origin.length))
         page.on('request',log)
         await page.goto(origin+'/?review='+(i++)+'#'+route)
         const selector='main[data-view="'+route.split('?')[0]+'"]:not([aria-busy])'
-        try{await page.waitForSelector(selector,{timeout:2400})}catch{errors.push([width,route,await page.locator('main').innerText().then(v=>v.slice(0,100))])}
+        try{await page.waitForSelector(selector,{timeout:10000})}catch{errors.push([width,route,await page.locator('main').innerText().then(v=>v.slice(0,100))])}
         await page.evaluate(()=>document.fonts.ready)
         const elapsed=Math.round(performance.now()-start)
         if(width===1366||width===390){
           await page.waitForTimeout(180)
-          await page.screenshot({path:fileURLToPath(new URL(width+'-'+route.replace(/[^a-z0-9]/g,'-')+'.jpg',dir)),type:'jpeg',quality:82,scale:'css',animations:'disabled'})
+          await page.screenshot({path:fileURLToPath(new URL((colorScheme==='dark'?'dark-':'')+width+'-'+route.replace(/[^a-z0-9]/g,'-')+'.jpg',dir)),type:'jpeg',quality:82,scale:'css',animations:'disabled'})
         }
-        const data=await page.evaluate(()=>({title:document.querySelector('main h1')?.textContent,overflow:document.documentElement.scrollWidth-innerWidth,heap:performance.memory?.usedJSHeapSize,...stats}))
+        const data=await page.evaluate(()=>({
+          authenticated:document.querySelector('#account')?.textContent==='Minha conta',
+          title:document.querySelector('main h1')?.textContent,overflow:document.documentElement.scrollWidth-innerWidth,heap:performance.memory?.usedJSHeapSize,...stats}))
+        if(!data.title||data.authenticated!==Boolean(actor)||actor&&data.title==='Entrar na Kyze'){
+          errors.push([width,colorScheme,route,'tela inesperada',data.title])
+        }
         if(data.overflow>1)errors.push([width,route,'overflow',data.overflow])
-        results.push({width,route,elapsed,queries:queries-before,duplicate:urls.filter((u,j)=>urls.indexOf(u)!==j),...data})
+        results.push({width,colorScheme,route,elapsed,queries:queries-before,duplicate:urls.filter((u,j)=>urls.indexOf(u)!==j),...data})
         page.off('request',log)
       }
       await page.close()
     }
     await context.close()
-    console.log(width,results.length,errors.slice(-2))
+    console.log(colorScheme,width,results.length,errors.slice(-2))
   }
   await writeFile(new URL('measurements.json',dir),JSON.stringify({browser:browser.version(),results,errors},null,2))
   assert.deepEqual(errors,[])
