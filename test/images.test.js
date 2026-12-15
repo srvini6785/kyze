@@ -19,7 +19,8 @@ function fixture(){
 }
 test('imagens de serviço: valida assinatura, remove EXIF, aplica propriedade e permite ordenar/remover via R2',async t=>{
   const f=fixture();t.after(f.close)
-  const signup=await f.call('/api/auth/register',{method:'POST',headers:{'Content-Type':'application/json',Origin:f.origin},body:JSON.stringify({name:'Artista Kyze',email:'image-owner@example.test',password:'senha robusta para imagens'})})
+  const signature=(await (await f.call('/api/access-options')).json()).docs.map(d=>d.id+'-'+d.digest).join(',')
+  const signup=await f.call('/api/auth/register',{method:'POST',headers:{'Content-Type':'application/json',Origin:f.origin},body:JSON.stringify({signature,name:'Artista Kyze',email:'image-owner@example.test',password:'senha robusta para imagens'})})
   assert.equal(signup.status,200)
   const cookie=signup.headers.get('set-cookie').split(';')[0]
   const owner=f.db.prepare("SELECT id FROM users WHERE email='image-owner@example.test'").get()
@@ -38,7 +39,7 @@ test('imagens de serviço: valida assinatura, remove EXIF, aplica propriedade e 
   assert.doesNotMatch(record.key,/logo\.png/)
   const spoof=new FormData();spoof.set('serviceId',String(serviceId));spoof.set('file',new File([Buffer.from('<script>alert(1)</script>')],'fake.png',{type:'image/png'}))
   assert.equal((await f.call('/api/service-images',{method:'POST',headers:{Origin:f.origin,Cookie:cookie},body:spoof})).status,415)
-  const outsider=await f.call('/api/auth/register',{method:'POST',headers:{'Content-Type':'application/json',Origin:f.origin},body:JSON.stringify({name:'Visitante externo',email:'image-outsider@example.test',password:'senha robusta para imagens'})})
+  const outsider=await f.call('/api/auth/register',{method:'POST',headers:{'Content-Type':'application/json',Origin:f.origin},body:JSON.stringify({signature,name:'Visitante externo',email:'image-outsider@example.test',password:'senha robusta para imagens'})})
   assert.equal(outsider.status,200)
   const outsiderCookie=outsider.headers.get('set-cookie').split(';')[0]
   assert.equal((await f.call(image.url,{headers:{Cookie:outsiderCookie}})).status,404)

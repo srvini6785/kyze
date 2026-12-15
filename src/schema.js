@@ -1,3 +1,5 @@
+import {installGovernance} from './governance.js'
+import {installDiscovery} from './discovery.js'
 export const categories = ['Desenvolvimento de sites','Desenvolvimento de sistemas','Desenvolvimento de aplicativos','Programação','Design gráfico','Identidade visual','Edição de vídeos','Motion design','Modelagem 3D','Marketing digital','Gestão de redes sociais','Copywriting','Tradução','Produção musical','Locução','Desenvolvimento de jogos','Bots e automações','Configuração de servidores Discord','Consultoria tecnológica','Suporte técnico','Inteligência artificial']
 
 export function installSchema(db) {
@@ -146,6 +148,9 @@ export function installSchema(db) {
     CREATE TABLE IF NOT EXISTS stripe_transfers(
       request INTEGER PRIMARY KEY REFERENCES requests, cents INTEGER NOT NULL CHECK(cents>0),
       charge TEXT UNIQUE NOT NULL, remote TEXT UNIQUE, started INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS refund_receipts(remote TEXT PRIMARY KEY,payment_id TEXT NOT NULL,mode TEXT NOT NULL,cents INTEGER NOT NULL CHECK(cents>0),state TEXT NOT NULL,updated INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS refund_by_payment ON refund_receipts(payment_id,mode);
+    CREATE INDEX IF NOT EXISTS order_event_history ON request_events(request,id);
     CREATE TABLE IF NOT EXISTS stripe_holds(payment_id TEXT PRIMARY KEY, reason TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS gateway_events(event TEXT PRIMARY KEY, kind TEXT NOT NULL, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE IF NOT EXISTS journal(id INTEGER PRIMARY KEY, request INTEGER NOT NULL REFERENCES requests, source TEXT NOT NULL UNIQUE, debit TEXT NOT NULL, credit TEXT NOT NULL, cents INTEGER NOT NULL CHECK(cents>0), created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, CHECK(debit<>credit));
@@ -177,4 +182,6 @@ export function installSchema(db) {
   }
   const addCategory = db.prepare('INSERT OR IGNORE INTO category_catalog(name,sort_order,active) VALUES(?,?,1)')
   categories.forEach((name,index)=>addCategory.run(name,index))
+  installDiscovery(db)
+  installGovernance(db)
 }

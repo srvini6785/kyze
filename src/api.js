@@ -1,7 +1,11 @@
+import {available,identity,pendingIdentity} from './identity.js'
+import {accept,manifest,checkUpdates,library,scheduled} from './governance.js'
+import {accountApi,dashboardData,restricted,attachments} from './account.js'
+import {profileData,listingData,taxonomy,clean} from './discovery.js'
 import { createHash, randomBytes } from 'node:crypto'
 import {passwordHash,verifyPassword,invalidate,recordChange,remoteReset} from './recovery.js'
 import { Buffer } from 'node:buffer'
-import { handleTeamApi } from './team.js'
+import { handleTeamApi, allowAttachment } from './team.js'
 import { sanitizeServiceImage,SERVICE_IMAGE_LIMIT,SERVICE_IMAGE_COUNT,SERVICE_IMAGE_QUOTA } from './images.js'
 import { searchCatalog } from './catalog.js'
 import { listRequests, createRequest, changeRequest, rateRequest, transaction } from './requests.js'
@@ -45,6 +49,11 @@ async function readBoundedBody(request,limit){
 }
 function imageGroups(db,serviceIds){
   if(!serviceIds.length)return new Map()
+  if(serviceIds.length>90){
+    const merged=new Map()
+    for(let i=0;i<serviceIds.length;i+=90)for(const [id,images] of imageGroups(db,serviceIds.slice(i,i+90)))merged.set(id,images)
+    return merged
+  }
   const placeholders=serviceIds.map(()=>'?').join(',')
   const rows=db.prepare("SELECT id,service_id AS serviceId,position,content_type AS contentType FROM service_images WHERE state='ready' AND service_id IN ("+placeholders+") ORDER BY service_id,position,id").all(...serviceIds)
   const grouped=new Map()
@@ -58,14 +67,16 @@ const integer = (value,max) => {
   if (!Number.isSafeInteger(value) || value < 1 || value > max) fail(400,'Valor fora do intervalo.')
   return value
 }
-const catalog = `SELECT s.id,s.title,s.description,s.category,s.price,s.days,u.name FROM services s JOIN professionals p ON p.user_id=s.user_id JOIN users u ON u.id=s.user_id WHERE s.status='published' AND p.status='approved'`
+const catalog = `SELECT s.id,s.title,s.description,s.category,s.price,s.days,u.name,s.user_id AS seller FROM public_services s JOIN professionals p ON p.user_id=s.user_id JOIN users u ON u.id=s.user_id WHERE s.status='published' AND p.status='approved'`
 
 export async function handleApi(request, db, origin, client, env=process.env) {
   const url = new URL(request.url)
   const path = url.pathname
   const method = request.method
   const securityFlag = origin.startsWith('https://') ? '; Secure' : ''
+  const requestId=randomBytes(12).toString('hex')
   const headers = new Headers({
+    'X-Request-Id':requestId,'X-Robots-Tag':'noindex',
     'Cache-Control':'no-store',
     'X-Content-Type-Options':'nosniff',
     'X-Frame-Options':'DENY',
@@ -75,10 +86,15 @@ export async function handleApi(request, db, origin, client, env=process.env) {
   })
   if(origin.startsWith('https://'))headers.set('Strict-Transport-Security','max-age=31536000')
   const json = (data, status=200) => Response.json(data, {status, headers})
-  const activeCategories=()=>db.prepare('SELECT name FROM category_catalog WHERE active=1 ORDER BY sort_order,name').all().map(item=>item.name)
+  const activeCategories=()=>taxonomy(db).map(c=>c.name)
   try {
     if(method==='GET' && path==='/healthz'){db.prepare('SELECT 1').get();return json({ok:true})}
     const now = Date.now()
+    scheduled(db,env,now)
+    if(path.startsWith('/api/identity/')){
+      rateLimit(db,'identity',client,now,30)
+      return await identity({db,env,request,url,headers,now,readBoundedBody})
+    }
     const cookie = /(?:^|;\s*)kyze=([0-9a-f]{64})(?:;|$)/.exec(request.headers.get('cookie') || '')
     const token = digest(cookie?.[1] || '')
     const user = db.prepare('SELECT u.id,u.name,u.email FROM sessions JOIN users u ON u.id=user_id WHERE token=? AND expires>?').get(token, now)
@@ -100,7 +116,7 @@ export async function handleApi(request, db, origin, client, env=process.env) {
       }else{
         if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') fail(415,'Envie JSON.')
         let size=0; const chunks=[]
-        for await (const chunk of request.body || []) { size+=chunk.length; if(size>32768) fail(413,'Conteúdo muito grande.'); chunks.push(chunk) }
+        for await (const chunk of request.body || []) { size+=chunk.length; if(size>(path==='/api/attachments'?810000:path==='/api/team/legal'?92000:32768)) fail(413,'Conteúdo muito grande.'); chunks.push(chunk) }
         try { data=JSON.parse(Buffer.concat(chunks).toString()) } catch { fail(400,'JSON inválido.') }
         if (!data || typeof data!=='object' || Array.isArray(data)) fail(400,'Dados inválidos.')
       }
@@ -119,23 +135,45 @@ export async function handleApi(request, db, origin, client, env=process.env) {
         if(!['/api/me','/api/change-password','/api/logout'].includes(path))fail(403,'Troque a senha temporária para continuar.')
       }
     }
+    if(user&&restricted(db,user.id)){
+      // Keep access to existing obligations, security settings and appeals.
+      const reads=['me','privacy','legal','tickets','orders','panel','notices','session-count','attachments','categories','catalog','service','service-images']
+      const writes=['logout','cases','case-response','export','tickets','reply','order-note','accept','notices','change-password','recovery-code','session-revoke','logout-others','reopen','preferences']
+      const allowed=method==='GET'?reads.includes(path.slice(5)):method==='POST'&&(writes.includes(path.slice(5))||
+        path==='/api/order-action'&&['cancel','deliver','complete','revise','dispute'].includes(data.action))
+      if(!allowed)fail(403,'Conta com acesso restrito. Consulte Privacidade para recorrer.')
+    }
     const allowed={
-      '/api/favorites':['id','saved'],'/api/messages':['thread','body'],'/api/messages/read':['thread','last'],
-      '/api/conversations':['service'],'/api/rate':['id','stars','body'],'/api/professional':['bio'],
+      '/api/favorites':['id','saved'],'/api/messages':['thread','body','nonce'],'/api/messages/read':['thread','last'],
+      '/api/conversations':['service'],'/api/rate':['id','stars','body'],'/api/professional':['bio','info','signature'],
       '/api/logout':[],'/api/logout-others':[]
     }
     if(method==='POST'&&Object.hasOwn(allowed,path))onlyKeys(data,allowed[path])
     if(user&&method==='POST')rateLimit(db,'mutation:'+user.id,client,now,250)
+    if(method==='GET'&&path==='/api/legal'){
+      const member=user&&db.prepare("SELECT 1 FROM staff_members WHERE user_id=? AND state='active'").get(user.id)
+      return json(library(db,env,user,url.searchParams,Boolean(member)))
+    }
+    if(method==='GET'&&path==='/api/access-options'){
+      const flow=pendingIdentity(db,request,now)
+      const registered=flow&&db.prepare("SELECT 1 FROM oauth_accounts WHERE provider=? AND subject=?").get(flow.provider,flow.subject)
+      return json({providers:available(env),docs:manifest(db,'cadastro'),pending:flow?{provider:flow.provider,registered:Boolean(registered)}:null})
+    }
+    if(path==='/api/attachments'&&['GET','POST'].includes(method))return await attachments({db,user,data,method,url,headers,now,json,allow:row=>allowAttachment(db,request,user,token,now,row)})
+    if(user&&['privacy','case-response','export','preferences','notices','session-revoke','reopen','cases','accept','order-note'].includes(path.slice(5))&&path.startsWith('/api/')){
+      const response=await accountApi({db,user,token,method,path,data,env,now,url,rate:(k,n)=>rateLimit(db,k,client,now,n)})
+      if(response)return json(response)
+    }
     if(path.startsWith('/api/team/')){
       const response=await handleTeamApi({request,method,path,data,db,user,authToken:token,origin,client,now,env,headers})
       if(response)return json(response.body,response.status||200)
     }
-    if(method==='GET' && path==='/api/categories')return json({categories:activeCategories()})
+    if(method==='GET' && path==='/api/categories')return json({categories:activeCategories(),facets:taxonomy(db)})
     const imagePath=path.match(/^\/api\/service-images\/([1-9]\d{0,9})$/)
     if(method==='GET'&&imagePath){
       const image=db.prepare("SELECT i.object_key AS objectKey,i.content_type AS contentType,i.size,s.status AS serviceStatus,p.status AS profileStatus,s.user_id AS owner FROM service_images i JOIN services s ON s.id=i.service_id JOIN professionals p ON p.user_id=s.user_id WHERE i.id=? AND i.state='ready'").get(integer(Number(imagePath[1]),2147483647))
       if(!image)fail(404,'Imagem indisponível.')
-      const publicImage=image.serviceStatus==='published'&&image.profileStatus==='approved'
+      const publicImage=image.serviceStatus==='published'&&image.profileStatus==='approved'&&db.prepare('SELECT 1 FROM public_services WHERE id=(SELECT service_id FROM service_images WHERE id=?)').get(+imagePath[1])
       if(!publicImage&&(!user||user.id!==image.owner))fail(404,'Imagem indisponível.')
       if(!env.MEDIA)fail(503,'O armazenamento de imagens está indisponível.')
       const object=await env.MEDIA.get(image.objectKey)
@@ -145,22 +183,55 @@ export async function handleApi(request, db, origin, client, env=process.env) {
       imageHeaders.set('Content-Length',String(image.size))
       imageHeaders.set('Content-Disposition','inline; filename="kyze-image"')
       imageHeaders.set('Cross-Origin-Resource-Policy','same-origin')
-      imageHeaders.set('Cache-Control',publicImage?'public, max-age=3600':'private, no-store')
+      imageHeaders.set('Cache-Control',publicImage?'public, max-age=0, must-revalidate':'private, no-store')
       if(object.httpEtag)imageHeaders.set('ETag',object.httpEtag)
       return new Response(object.body,{status:200,headers:imageHeaders})
     }
     if(method==='GET' && path==='/api/service'){
       const service=db.prepare(catalog+' AND s.id=?').get(integer(Number(url.searchParams.get('id')),2147483647))
       if(!service)fail(404,'Serviço indisponível.')
-      const reviews=db.prepare("SELECT a.stars,a.body FROM ratings a JOIN requests r ON r.id=a.request WHERE r.service=? AND r.status='completed' AND r.payment='paid' ORDER BY a.created DESC LIMIT 50").all(service.id)
+      const reviews=db.prepare("SELECT request,stars,body FROM public_ratings WHERE service=? ORDER BY created DESC LIMIT 50").all(service.id)
+      const details=db.prepare("SELECT info FROM listing_details WHERE service=?").get(service.id)?.info
+      const profile=db.prepare('SELECT bio,info FROM professionals LEFT JOIN public_profiles USING(user_id) WHERE user_id=?').get(service.seller)
+      const pictures=db.prepare("SELECT id,kind FROM attachments WHERE target=? AND kind IN ('foto','capa')").all(service.seller)
+      const related=db.prepare(catalog+' AND s.category=? AND s.id<>? ORDER BY s.id DESC LIMIT 3').all(service.category,service.id)
       const owned=Boolean(user && db.prepare('SELECT 1 FROM services WHERE id=? AND user_id=?').get(service.id,user.id))
       const images=imageGroups(db,[service.id]).get(service.id)||[]
-      return json({service:{...service,images},reviews,owned})
+      return json({service:{...service,images,info:JSON.parse(details||'{}'),revision:details?digest(details):'',profile:{bio:profile.bio,...JSON.parse(profile.info||'{}'),pictures}},reviews,owned,related,docs:manifest(db,'pedido'),saved:!!(user&&db.prepare('SELECT 1 FROM favorites WHERE user_id=? AND service_id=?').get(user.id,service.id))})
     }
     if (method==='GET' && path==='/api/catalog') {
       const result=searchCatalog(db,url.searchParams)
       const images=imageGroups(db,result.services.map(service=>service.id))
-      return json({categories:activeCategories(),...result,services:result.services.map(service=>({...service,images:images.get(service.id)||[]}))})
+      return json({categories:result.facets.map(c=>c.name),...result,services:result.services.map(service=>({...service,images:images.get(service.id)||[]}))})
+    }
+    function openSession(account){
+      const raw=randomBytes(32).toString('hex')
+      db.prepare('DELETE FROM sessions WHERE expires<=? OR token=?').run(now,token)
+      db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(digest(raw),account.id,now+86400000)
+      const agent=request.headers.get('user-agent')||''
+      const device=agent.match(/Edg|Firefox|Chrome|Safari/)?.[0]||'Navegador'
+      db.prepare('INSERT INTO session_info VALUES(?,?,?)').run(digest(raw),device,now)
+      headers.set('Set-Cookie','kyze='+raw+'; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400'+securityFlag)
+      return json({ok:true})
+    }
+    if(method==='POST'&&path==='/api/auth/social'){
+      rateLimit(db,'social',client,now,25)
+      const flow=pendingIdentity(db,request,now)
+      if(!flow)fail(401,'A confirmação expirou. Entre novamente.')
+      let account=db.prepare('SELECT user_id AS id FROM oauth_accounts WHERE provider=? AND subject=?').get(flow.provider,flow.subject)
+      const password=account?null:await passwordHash(field(data,'password',12,128))
+      return transaction(db,()=>{
+        if(!db.prepare('DELETE FROM oauth_pending WHERE state=? AND expires>?').run(flow.state,Date.now()).changes)fail(401,'Confirmação expirada.')
+        if(!account){
+          if(!flow.email)fail(403,'O provedor não confirmou o e-mail. Use a entrada por e-mail.')
+          account=db.prepare('INSERT INTO users(name,email,password) VALUES(?,?,?) ON CONFLICT DO NOTHING RETURNING id').get(field(data,'name',2,60),flow.email,password)
+          if(!account)fail(409,'Já existe uma conta com esse e-mail. Use o método original.')
+          accept(db,env,account.id,'cadastro',data.signature)
+          db.prepare('INSERT INTO oauth_accounts VALUES(?,?,?)').run(flow.provider,flow.subject,account.id)
+        }
+        if(db.prepare('SELECT 1 FROM owner_resets WHERE user_id=? AND must_change_password=1').get(account.id))fail(403,'Entre com a senha temporária.')
+        return openSession(account)
+      })
     }
     if (method==='POST' && ['/api/auth/register','/api/auth/login','/api/auth/recover'].includes(path)) {
       const key=digest(path+client)
@@ -169,7 +240,7 @@ export async function handleApi(request, db, origin, client, env=process.env) {
       if(attempt.count>25) fail(429,'Aguarde alguns minutos e tente novamente.')
       const email=field(data,'email',3,254).toLowerCase()
       if(!/^\S+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400,'E-mail inválido.')
-      onlyKeys(data,['email','password','name',...(path.endsWith('/recover')?['code']:[])])
+      onlyKeys(data,['email','password','name',...(path.endsWith('/register')?['signature']:[]),...(path.endsWith('/recover')?['code']:[])])
       if('name' in data)field(data,'name',2,60)
       const password=data.password
       if(typeof password!=='string'||!password.length||password.length>128) fail(400,'Senha inválida.')
@@ -177,7 +248,7 @@ export async function handleApi(request, db, origin, client, env=process.env) {
       if(path.endsWith('/recover')){
         const code=digest(field(data,'code',32,128))
         if(password.length<12)fail(400,'Use pelo menos 12 caracteres na nova senha.')
-        if(!account||!db.prepare('SELECT 1 FROM recovery WHERE user_id=? AND digest=?').get(account.id,code))fail(403,'Dados de recuperação inválidos.')
+        if(!account||!db.prepare('SELECT 1 FROM recovery JOIN recovery_expiry USING(user_id) WHERE user_id=? AND digest=? AND expires>?').get(account.id,code,now))fail(403,'Dados de recuperação inválidos.')
         const hash=await passwordHash(password)
         transaction(db,()=>{
           if(!db.prepare('DELETE FROM recovery WHERE user_id=? AND digest=?').run(account.id,code).changes)fail(409,'Código já utilizado.')
@@ -188,9 +259,12 @@ export async function handleApi(request, db, origin, client, env=process.env) {
         const name=field(data,'name',2,60)
         if(password.length<12) fail(400,'Use ao menos 12 caracteres na senha.')
         const hash=await passwordHash(password)
+        account=transaction(db,()=>{
         const row=db.prepare('INSERT INTO users(name,email,password) VALUES(?,?,?) ON CONFLICT(email) DO NOTHING RETURNING id').get(name,email,hash)
         if(!row) fail(409,'Não foi possível cadastrar este e-mail.')
-        account=row
+        accept(db,env,row.id,'cadastro',data.signature)
+        return row
+        })
       } else {
         const subject=digest(email)
         db.prepare('DELETE FROM login_failures WHERE last_attempt<?').run(now-3600000)
@@ -209,17 +283,13 @@ export async function handleApi(request, db, origin, client, env=process.env) {
         db.prepare('DELETE FROM login_failures WHERE subject=?').run(subject)
         if(!db.prepare('SELECT 1 FROM users WHERE id=? AND password=?').get(account.id,account.password))fail(401,'A senha mudou. Entre novamente.')
       }
-      const raw=randomBytes(32).toString('hex')
-      db.prepare('DELETE FROM sessions WHERE expires<=? OR token=?').run(now,token)
-      db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(digest(raw),account.id,now+86400000)
-      headers.set('Set-Cookie','kyze='+raw+'; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400'+securityFlag)
-      return json({ok:true})
+      return openSession(account)
     }
     if(method==='GET' && path==='/api/me') return json({user:user||null})
     if(!user) fail(401,'Entre na sua conta.')
     const id=user.id
     if(method==='GET' && path==='/api/favorite-ids'){
-      return json({favorites:db.prepare('SELECT service_id AS id FROM favorites WHERE user_id=?').all(id)})
+      return json({settings:JSON.parse(db.prepare('SELECT info FROM preferences WHERE user_id=?').get(id)?.info||'{}'),favorites:db.prepare('SELECT service_id AS id FROM favorites WHERE user_id=?').all(id)})
     }
     if(method==='POST' && path==='/api/logout-others'){
       const removed=db.prepare('DELETE FROM sessions WHERE user_id=? AND token<>? AND expires>?').run(id,token,now).changes
@@ -255,10 +325,14 @@ export async function handleApi(request, db, origin, client, env=process.env) {
       }
       const code=randomBytes(28).toString('hex')
       db.prepare('INSERT OR REPLACE INTO recovery VALUES(?,?)').run(id,digest(code))
+      db.prepare('INSERT OR REPLACE INTO recovery_expiry VALUES(?,?)').run(id,now+90*86400000)
       return json({code})
     }
     if(method==='POST' && path==='/api/submit-service'){
+      checkUpdates(db,id,'cadastro')
+      checkUpdates(db,id,'profissional')
       onlyKeys(data,['id'])
+      if(db.prepare('SELECT 1 FROM hidden_services WHERE service=?').get(data.id))fail(409,'Anúncio suspenso. Consulte a medida em Privacidade.')
       rateLimit(db,'submit-service:'+id,client,now,20)
       const service=integer(data.id,2147483647)
       transaction(db,()=>{
@@ -268,9 +342,13 @@ export async function handleApi(request, db, origin, client, env=process.env) {
       })
       return json({ok:true,status:'pending'})
     }
-    if(method==='POST'&&path==='/api/orders')onlyKeys(data,['id','brief','price','days','scope','title'])
+    if(method==='POST'&&path==='/api/orders')onlyKeys(data,['id','brief','price','days','scope','title','revision','packageIndex','ai','confidential','signature'])
     if(method==='POST'&&path==='/api/order-action'){
       onlyKeys(data,['id','action','note','share'])
+      if(data.action==='accept'){
+        checkUpdates(db,id,'cadastro')
+        checkUpdates(db,id,'profissional')
+      }
       if(data.action==='accept'&&!Number.isInteger(data.share))fail(400,'Condições de aceite inválidas.')
     }
     if(method==='POST'&&path==='/api/stripe/invoice'){
@@ -284,7 +362,10 @@ export async function handleApi(request, db, origin, client, env=process.env) {
       const connected=Boolean(db.prepare('SELECT 1 FROM stripe_accounts WHERE seller=? AND mode=? AND active=1').get(id,config.mode))
       return json({...listRequests(db,id),paymentsEnabled:config.enabled,sellerShare:config.share||null,connected,testMode:config.mode==='test'})
     }
-    if(method==='POST' && path==='/api/orders')return json(createRequest(db,id,integer(data.id,2147483647),field(data,'brief',10,4000),data.price,data.days,data.scope,data.title),201)
+    if(method==='POST' && path==='/api/orders'){
+      checkUpdates(db,id,'cadastro')
+      return json(createRequest(db,id,integer(data.id,2147483647),field(data,'brief',10,4000),data.price,data.days,data.scope,data.title,{share:stripeConfig(env).share,revision:data.revision,packageIndex:data.packageIndex,ai:clean(data.ai),confidential:clean(data.confidential,400),accept:()=>accept(db,env,id,'pedido',data.signature)}),201)
+    }
     if(method==='POST' && path==='/api/order-action')return json(changeRequest(db,id,integer(data.id,2147483647),field(data,'action',1,20),field(data,'note',1,4000),data.share,stripeConfig(env)))
     if(method==='POST' && path==='/api/rate')return json(rateRequest(db,id,integer(data.id,2147483647),integer(data.stars,5),field(data,'body',3,2000)))
     if(method==='POST' && ['/api/checkout','/api/stripe/connect'].includes(path)){
@@ -311,7 +392,7 @@ export async function handleApi(request, db, origin, client, env=process.env) {
     }
     if(method==='POST' && path==='/api/conversations'){
       const service=integer(data.service,2147483647)
-      const seller=db.prepare("SELECT s.user_id FROM services s JOIN professionals p ON p.user_id=s.user_id WHERE s.id=? AND s.status='published' AND p.status='approved'").get(service)
+      const seller=db.prepare("SELECT s.user_id FROM public_services s JOIN professionals p ON p.user_id=s.user_id WHERE s.id=? AND s.status='published' AND p.status='approved'").get(service)
       if(!seller) fail(404,'Serviço indisponível.')
       if(seller.user_id===id) fail(400,'Este serviço é seu.')
       db.prepare('INSERT OR IGNORE INTO conversations(service_id,buyer,seller) VALUES(?,?,?)').run(service,id,seller.user_id)
@@ -322,11 +403,20 @@ export async function handleApi(request, db, origin, client, env=process.env) {
       if(!db.prepare('SELECT 1 FROM conversations WHERE id=? AND (buyer=? OR seller=?)').get(thread,id,id)) fail(404,'Conversa indisponível.')
       if(method==='GET'){
         const before=Number(url.searchParams.get('before')||Number.MAX_SAFE_INTEGER)
-          const messages=db.prepare('SELECT m.id,u.name,m.body,m.created,m.sender=? AS mine FROM messages m JOIN users u ON u.id=m.sender WHERE conversation=? AND m.id<? ORDER BY m.id DESC LIMIT 51').all(id,thread,integer(before,Number.MAX_SAFE_INTEGER))
+          const messages=db.prepare(`SELECT m.id,u.name,m.body,m.created,m.sender=? AS mine,(SELECT json_group_array(id) FROM attachments WHERE kind='mensagem' AND target=m.id) files FROM messages m JOIN users u ON u.id=m.sender WHERE conversation=? AND m.id<? ORDER BY m.id DESC LIMIT 51`).all(id,thread,integer(before,Number.MAX_SAFE_INTEGER))
         return json({more:messages.length>50,messages:messages.slice(0,50).reverse()})
       }
-      db.prepare('INSERT INTO messages(conversation,sender,body) VALUES(?,?,?)').run(thread,id,field(data,'body',1,4000))
-      return json({ok:true},201)
+      const nonce=clean(data.nonce,64)
+      const result=transaction(db,()=>{
+        if(nonce){
+          const prior=db.prepare('SELECT message AS id FROM message_keys WHERE sender=? AND nonce=?').get(id,nonce)
+          if(prior)return prior
+        }
+        const row=db.prepare('INSERT INTO messages(conversation,sender,body) VALUES(?,?,?) RETURNING id').get(thread,id,field(data,'body',1,4000))
+        if(nonce)db.prepare('INSERT INTO message_keys VALUES(?,?,?)').run(id,nonce,row.id)
+        return row
+      })
+      return json({ok:true,...result},201)
     }
     if(method==='POST' && path==='/api/logout') {
       db.prepare('DELETE FROM team_sessions WHERE auth_token=?').run(token)
@@ -339,26 +429,36 @@ export async function handleApi(request, db, origin, client, env=process.env) {
       const view=url.searchParams.get('view')||'all'
       if(!['all','painel','profissional','atendimento'].includes(view))fail(400,'Área inválida.')
       const panel={}
+      if(view!=='atendimento')Object.assign(panel,dashboardData(db,id))
       if(view==='all'||view==='painel'||view==='profissional'){
+        panel.facets=taxonomy(db)
+        panel.docs=manifest(db,'profissional')
+        panel.info=JSON.parse(db.prepare('SELECT info FROM public_profiles WHERE user_id=?').get(id)?.info||'{}')
+        panel.pictures=db.prepare("SELECT id,kind FROM attachments WHERE author=? AND kind IN ('foto','capa')").all(id)
         panel.profile=db.prepare('SELECT bio,status FROM professionals WHERE user_id=?').get(id)||null
       }
       if(view==='all'||view==='profissional'){
-        const services=db.prepare('SELECT s.*,v.submitted,r.state AS reviewState,r.note AS reviewNote FROM services s LEFT JOIN service_reviews v ON v.service_id=s.id LEFT JOIN service_review_state r ON r.service_id=s.id WHERE s.user_id=? ORDER BY s.id DESC').all(id)
+        const services=db.prepare('SELECT s.*,(SELECT info FROM listing_details WHERE service=s.id) details,v.submitted,r.state AS reviewState,r.note AS reviewNote FROM services s LEFT JOIN service_reviews v ON v.service_id=s.id LEFT JOIN service_review_state r ON r.service_id=s.id WHERE s.user_id=? ORDER BY s.id DESC').all(id)
         const images=imageGroups(db,services.map(service=>service.id))
-        panel.services=services.map(service=>({...service,images:images.get(service.id)||[]}))
+        panel.services=services.map(service=>({...service,info:JSON.parse(service.details||'{}'),images:images.get(service.id)||[]}))
       }
       if(view==='all'||view==='painel'){
         panel.favorites=db.prepare(catalog+' AND s.id IN (SELECT service_id FROM favorites WHERE user_id=?)').all(id)
       }
       if(view==='all'||view==='atendimento'){
-        panel.tickets=db.prepare('SELECT id,subject,status FROM tickets WHERE user_id=? ORDER BY id DESC').all(id)
+        panel.tickets=db.prepare("SELECT id,subject,status,(SELECT category FROM ticket_meta WHERE ticket=tickets.id) category,(SELECT json_group_array(id) FROM attachments WHERE kind='chamado' AND target=tickets.id) files FROM tickets WHERE user_id=? ORDER BY id DESC").all(id)
         panel.replies=db.prepare('SELECT r.*,s.reply AS staff FROM replies r JOIN tickets t ON t.id=r.ticket_id LEFT JOIN staff_replies s ON s.reply=r.id WHERE t.user_id=? ORDER BY r.id').all(id)
       }
       return json(panel)
     }
     if(method==='POST' && path==='/api/professional') {
       const bio=field(data,'bio',20,2000)
+      checkUpdates(db,id,'cadastro')
+      transaction(db,()=>{
+      accept(db,env,id,'profissional',data.signature)
       db.prepare('INSERT INTO professionals(user_id,bio) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET bio=excluded.bio').run(id,bio)
+      if(data.info)db.prepare('INSERT INTO public_profiles VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET info=excluded.info').run(id,JSON.stringify(profileData(data.info)))
+      })
       return json({ok:true})
     }
     if(method==='POST'&&path==='/api/service-images'){
@@ -414,16 +514,20 @@ export async function handleApi(request, db, origin, client, env=process.env) {
       return json({ok:true})
     }
     if(method==='POST' && path==='/api/services') {
-      onlyKeys(data,['id','title','description','category','price','days'])
+      onlyKeys(data,['id','title','description','category','price','days','info'])
       rateLimit(db,'services:'+id,client,now,40)
       if(!db.prepare('SELECT 1 FROM professionals WHERE user_id=?').get(id)) fail(403,'Preencha seu perfil profissional.')
       if(!activeCategories().includes(data.category)) fail(400,'Categoria inválida.')
       const values=[field(data,'title',5,100),field(data,'description',20,4000),data.category,integer(data.price,100000000),integer(data.days,365)]
+      const info=data.info?listingData(db,{...data.info,price:data.price,category:data.category}):null
       let serviceId
+      transaction(db,()=>{
       if(data.id) {
         serviceId=integer(data.id,2147483647)
         if(!db.prepare("UPDATE services SET title=?,description=?,category=?,price=?,days=? WHERE id=? AND user_id=? AND status='draft' AND id NOT IN (SELECT service_id FROM service_reviews)").run(...values,serviceId,id).changes) fail(409,'Rascunho indisponível para edição.')
       } else serviceId=db.prepare('INSERT INTO services(title,description,category,price,days,user_id) VALUES(?,?,?,?,?,?) RETURNING id').get(...values,id).id
+      if(info)db.prepare('INSERT INTO listing_details VALUES(?,?) ON CONFLICT(service) DO UPDATE SET info=excluded.info').run(serviceId,JSON.stringify(info))
+      })
       return json({ok:true,id:serviceId})
     }
     if(method==='POST' && path==='/api/service-action') {
@@ -446,6 +550,9 @@ export async function handleApi(request, db, origin, client, env=process.env) {
         return json({ok:true,status:'archived'})
       }
       if(action==='republish'){
+        checkUpdates(db,id,'cadastro')
+        checkUpdates(db,id,'profissional')
+        if(db.prepare('SELECT 1 FROM hidden_services WHERE service=?').get(service))fail(409,'Anúncio suspenso. Consulte a medida em Privacidade.')
         if(!db.prepare("SELECT 1 FROM professionals WHERE user_id=? AND status='approved'").get(id))fail(403,'Seu perfil profissional precisa estar aprovado para republicar.')
         const changed=db.prepare("UPDATE services SET status='published' WHERE id=? AND user_id=? AND status='archived'").run(service,id)
         if(!changed.changes)fail(409,'Somente anúncios pausados podem ser republicados.')
@@ -469,6 +576,7 @@ export async function handleApi(request, db, origin, client, env=process.env) {
             copied.push({...image,objectKey})
           }
           transaction(db,()=>{
+            db.prepare('INSERT INTO listing_details SELECT ?,info FROM listing_details WHERE service=?').run(copy.id,service)
             copied.forEach(image=>db.prepare("INSERT INTO service_images(service_id,owner,object_key,content_type,size,position,state,created) VALUES(?,?,?,?,?,?,'ready',?)").run(copy.id,id,image.objectKey,image.contentType,image.size,image.position,now))
           })
         }catch(error){
@@ -486,6 +594,7 @@ export async function handleApi(request, db, origin, client, env=process.env) {
       try{if(env.MEDIA)await Promise.all(oldImages.map(image=>env.MEDIA.delete(image.objectKey)))}catch{fail(503,'Não foi possível remover as imagens. Tente novamente.')}
       transaction(db,()=>{
         db.prepare('DELETE FROM favorites WHERE service_id=?').run(service)
+        db.prepare('DELETE FROM service_review_state WHERE service_id=?').run(service)
         db.prepare('DELETE FROM service_images WHERE service_id=? AND owner=?').run(service,id)
         db.prepare('DELETE FROM services WHERE id=? AND user_id=?').run(service,id)
       })
@@ -501,11 +610,12 @@ export async function handleApi(request, db, origin, client, env=process.env) {
       return json({ok:true})
     }
     if(method==='POST' && path==='/api/tickets') {
-      onlyKeys(data,['subject','body'])
+      onlyKeys(data,['subject','body','category'])
       rateLimit(db,'tickets:create:'+id,client,now,10)
       const subject=field(data,'subject',4,120), body=field(data,'body',5,4000)
       const ticket=transaction(db,()=>{
         const t=db.prepare('INSERT INTO tickets(user_id,subject) VALUES(?,?) RETURNING id').get(id,subject)
+        db.prepare('INSERT INTO ticket_meta(ticket,category) VALUES(?,?)').run(t.id,clean(data.category)||'Geral')
         db.prepare('INSERT INTO replies(ticket_id,body) VALUES(?,?)').run(t.id,body)
         db.prepare("INSERT INTO ticket_events(ticket,actor,action,note) VALUES(?,?,'ticket.created','Cliente abriu um chamado')").run(t.id,id)
         return t.id
@@ -529,7 +639,7 @@ export async function handleApi(request, db, origin, client, env=process.env) {
     }
     fail(404,'Recurso indisponível.')
   } catch(error) {
-    if(!error.status) console.error(error.name,error.code||'internal')
+    if(!error.status||error.status>=500||path==='/api/stripe/webhook')console.error(JSON.stringify({requestId,event:path==='/api/stripe/webhook'?'webhook.failure':'request.failure',status:error.status||500,method}))
     return json({error:error.status?error.message:'Erro interno.'},error.status||500)
   }
 }

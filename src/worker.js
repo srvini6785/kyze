@@ -1,3 +1,5 @@
+import {scheduled as publishScheduled} from './governance.js'
+import {publicPath,publicPage} from './seo.js'
 import {stagingMedia} from './staging-media.js'
 import { handleApi } from './api.js'
 import { installSearch } from './catalog.js'
@@ -54,6 +56,7 @@ export class Marketplace {
       const requestedAt=Number(url.searchParams.get('at'))
       const now=Number.isSafeInteger(requestedAt)&&requestedAt>0?requestedAt:Date.now()
       const released=releaseStaleTicketClaims(this.db,now)
+      publishScheduled(this.db,this.env,now)
       if(this.env.KYZE_ENVIRONMENT==='staging'){
         this.db.exec('CREATE TABLE IF NOT EXISTS cron_status(id INTEGER PRIMARY KEY,ran INTEGER,released INTEGER)')
         this.db.prepare('INSERT OR REPLACE INTO cron_status VALUES(1,?,?)').run(now,released)
@@ -65,6 +68,9 @@ export class Marketplace {
       return Response.json({ok:true,environment:'staging',cron:exists?this.db.prepare('SELECT ran,released FROM cron_status WHERE id=1').get():null},{headers:{'Cache-Control':'no-store'}})
     }
     const origin = this.env.PUBLIC_ORIGIN || url.origin
+    if(request.method==='GET'&&publicPath(url.pathname)){
+      return publicPage(this.db,url.pathname,origin,async()=> (await this.env.ASSETS.fetch(new Request(new URL('/',url)))).text(),this.env.KYZE_ENVIRONMENT==='staging')
+    }
     return handleApi(request, this.db, origin, request.headers.get('CF-Connecting-IP') || 'unknown', this.env)
   }
 }
@@ -89,7 +95,7 @@ export default {
       return secureResponse(new Response('Conexão TLS 1.3 necessária.',{status:403}),request.url)
     }
     const { pathname } = url
-    if (!pathname.startsWith('/api/') && pathname !== '/healthz') {
+    if (!publicPath(pathname) && !pathname.startsWith('/api/') && pathname !== '/healthz') {
       const asset=secureResponse(await env.ASSETS.fetch(request), request.url)
       if(env.KYZE_ENVIRONMENT==='staging')asset.headers.set('X-Robots-Tag','noindex, nofollow')
       return asset

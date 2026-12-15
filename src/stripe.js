@@ -15,7 +15,7 @@ export function stripeConfig(env){
     allowed=url.origin===origin&&(url.protocol==='https:'||(mode==='test'&&['localhost','127.0.0.1'].includes(url.hostname)&&url.protocol==='http:'))
   }catch{}
   const enabled=Boolean(allowed&&['test','live'].includes(mode)&&
-    (mode==='live'?env.KYZE_ENVIRONMENT!=='staging':env.KYZE_ENVIRONMENT!=='production')&&
+    (mode==='live'?env.KYZE_ENVIRONMENT==='production':env.KYZE_ENVIRONMENT!=='production')&&
     new RegExp('^[sr]k_'+mode+'_[A-Za-z0-9]+$').test(env.STRIPE_SECRET_KEY)&&
     /^whsec_.{16,}$/.test(env.STRIPE_WEBHOOK_SECRET)&&Number.isInteger(share)&&share>0&&share<=10000)
   const taxEnabled=true
@@ -69,7 +69,18 @@ export async function connect(db,user,env){
   return {url:link.url}
 }
 
+const sessions=new WeakMap()
 export async function checkout(db,buyer,id,env){
+  const {enabled,mode,origin}=stripeConfig(env)
+  if(!enabled)fail(503,'Pagamentos aguardam configuração da Stripe.')
+  if(!sessions.has(db))sessions.set(db,new Map())
+  const active=sessions.get(db),key=[buyer,id,mode,origin].join('/')
+  if(active.has(key))return active.get(key)
+  const pending=openCheckout(db,buyer,id,env)
+  active.set(key,pending)
+  try{return await pending}finally{active.delete(key)}
+}
+async function openCheckout(db,buyer,id,env){
   const {mode,enabled,origin,taxEnabled}=stripeConfig(env)
   if(!enabled)fail(503,'Pagamentos aguardam configuração da Stripe.')
   const order=db.prepare(`SELECT r.*,t.wallet,t.share FROM requests r JOIN professionals p ON p.user_id=r.seller
@@ -153,19 +164,71 @@ function settle(db,o,type,mode){
   db.prepare("UPDATE checkout_attempts SET remote=?,payment_id=?,state='processed' WHERE ref=?").run(o.id,pi,ref)
   db.prepare('INSERT INTO request_events(request,status,note) VALUES(?,?,?)').run(row.request,status,'Stripe · pagamento confirmado')
   db.prepare("INSERT INTO journal(request,source,debit,credit,cents) VALUES(?,?,'stripe','pedido',?)").run(row.request,pi+'/received',row.price)
-  if(hold)freeze(db,pi,hold.reason)
+  if(hold){
+    freeze(db,pi,hold.reason)
+    reconcileRefunds(db,pi,mode)
+  }
 }
 
 function freeze(db,pi,reason){
   if(!validId(pi,'pi_'))return
-  db.prepare("INSERT INTO stripe_holds VALUES(?,?) ON CONFLICT(payment_id) DO UPDATE SET reason=excluded.reason WHERE reason!='refunded'").run(pi,reason)
+  const previous=db.prepare('SELECT reason FROM stripe_holds WHERE payment_id=?').get(pi)?.reason
+  if(previous==='refunded'||previous==='chargeback'&&reason!=='refunded')reason=previous
+  db.prepare("INSERT INTO stripe_holds VALUES(?,?) ON CONFLICT(payment_id) DO UPDATE SET reason=excluded.reason").run(pi,reason)
   const r=db.prepare("SELECT r.* FROM requests r JOIN checkout_attempts c ON c.request=r.id WHERE c.payment_id=?").get(pi)
-  if(!r||r.payment==='refunded')return
+  if(!r||r.payment==='refunded'||previous===reason&&r.status==='disputed'&&reason!=='refunded'&&(reason!=='chargeback'||r.payment==='chargeback'))return
   const full=reason==='refunded',status=full?'cancelled':'disputed'
   db.prepare('UPDATE requests SET payment=?,status=? WHERE id=?').run(full?'refunded':reason==='chargeback'?'chargeback':r.payment,status,r.id)
   db.prepare('INSERT INTO request_events(request,status,note) VALUES(?,?,?)').run(r.id,status,'Stripe · '+reason)
-  if(full)db.prepare("INSERT OR IGNORE INTO journal(request,source,debit,credit,cents) VALUES(?,?,'pedido','stripe',?)").run(r.id,pi+'/refunded',r.price)
 }
+
+// A cobrança pode anunciar um estorno ainda pendente. A confirmação é por
+// Refund com ID próprio e estado succeeded, inclusive se chegar antes do Checkout.
+function observeRefund(db,o,mode,created){
+  const pi=reference(o.payment_intent)
+  if(!validId(pi,'pi_'))return
+  if(!validId(o.id,'re_')||o.currency!=='brl'||!Number.isSafeInteger(o.amount)||o.amount<1||
+     !['pending','requires_action','succeeded','failed','canceled'].includes(o.status))fail(409,'Dados do estorno divergentes.')
+  const old=db.prepare('SELECT * FROM refund_receipts WHERE remote=?').get(o.id)
+  if(old){
+    if(old.payment_id!==pi||old.mode!==mode||old.cents!==o.amount)fail(409,'Estorno divergente.')
+    if(old.updated>created||['failed','canceled'].includes(old.state)||old.state===o.status||
+       old.state==='succeeded'&&!['failed','canceled'].includes(o.status))return
+  }
+  db.prepare(`INSERT INTO refund_receipts VALUES(?,?,?,?,?,?) ON CONFLICT(remote) DO UPDATE SET state=excluded.state,updated=excluded.updated`)
+    .run(o.id,pi,mode,o.amount,o.status,created)
+  reconcileRefunds(db,pi,mode)
+}
+
+function reconcileRefunds(db,pi,mode){
+  const receipts=db.prepare('SELECT * FROM refund_receipts WHERE payment_id=? AND mode=?').all(pi,mode)
+  if(!receipts.length)return
+  const order=db.prepare("SELECT r.* FROM requests r JOIN checkout_attempts a ON a.request=r.id WHERE a.payment_id=? AND a.mode=? AND a.state='processed'").get(pi,mode)
+  if(!order){freeze(db,pi,'refund_pending');return}
+  const total=receipts.reduce((n,r)=>n+(r.state==='succeeded'?r.cents:0),0)
+  if(total>order.price)fail(409,'Estorno maior que a cobrança.')
+  // Não repetir lançamentos históricos, inclusive os de versões anteriores.
+  const prior=db.prepare(`SELECT coalesce(sum(CASE WHEN credit='stripe' THEN cents ELSE -cents END),0) n FROM journal
+    WHERE request=? AND ((credit='stripe' AND debit='pedido') OR (credit='pedido' AND debit='stripe' AND source<>?))`).get(order.id,pi+'/received').n
+  if(total!==prior){
+    const ref=receipts.map(r=>r.remote+'-'+r.state).sort().join('/')
+    db.prepare('INSERT INTO journal(request,source,debit,credit,cents) VALUES(?,?,?,?,?)')
+      .run(order.id,pi+'/refund/'+ref,total>prior?'pedido':'stripe',total>prior?'stripe':'pedido',Math.abs(total-prior))
+  }
+  for(const r of receipts){
+    db.prepare("UPDATE refund_orders SET state=? WHERE request=? AND remote=? AND amount=?").run(r.state==='succeeded'?'confirmed':r.state,order.id,r.remote,r.cents)
+  }
+  if(prior>total){
+    db.prepare("UPDATE requests SET payment='paid',status='disputed' WHERE id=?").run(order.id)
+    db.prepare("UPDATE stripe_holds SET reason='refund_review' WHERE payment_id=?").run(pi)
+    db.prepare("INSERT INTO request_events(request,status,note) VALUES(?,'disputed','Stripe · estorno revertido, requer conciliação')").run(order.id)
+    return
+  }
+  const reason=total===order.price?'refunded':receipts.some(r=>['pending','requires_action'].includes(r.state))?'refund_pending':
+    receipts.some(r=>['failed','canceled'].includes(r.state))?'refund_review':total?'partial':'refund_pending'
+  freeze(db,pi,reason)
+}
+
 
 export function webhook(db,raw,signature,env,now=Date.now()){
   const event=signedEvent(raw,signature,env.STRIPE_WEBHOOK_SECRET,now)
@@ -188,8 +251,20 @@ export function webhook(db,raw,signature,env,now=Date.now()){
       if(updated.changes&&validId(sub,'sub_'))subscription(db,sub,mode,status==='paid'?'active':'past_due',created)
     }else if(type==='customer.subscription.deleted'){
       subscription(db,o.id,mode,'canceled',created)
-    }else if(type==='charge.refunded'||type==='charge.dispute.created'){
-      freeze(db,reference(o.payment_intent),type==='charge.dispute.created'?'chargeback':o.refunded===true?'refunded':'partial')
+    }else if(['refund.created','refund.updated','refund.failed'].includes(type)){
+      observeRefund(db,o,mode,created)
+    }else if(type==='charge.refunded'){
+      const pi=reference(o.payment_intent)
+      if(validId(pi,'pi_')){
+        if(o.currency&&o.currency!=='brl')fail(409,'Moeda divergente.')
+        if(!db.prepare('SELECT 1 FROM stripe_holds WHERE payment_id=?').get(pi))freeze(db,pi,'refund_pending')
+        for(const refund of o.refunds?.data||[]){
+          if(reference(refund.payment_intent)!==pi)fail(409,'Cobrança divergente.')
+          observeRefund(db,refund,mode,created)
+        }
+      }
+    }else if(['charge.dispute.created','charge.dispute.closed','charge.dispute.funds_withdrawn'].includes(type)){
+      freeze(db,reference(o.payment_intent),'chargeback')
     }
     return {received:true}
   })
@@ -204,6 +279,7 @@ const due=`SELECT r.id,r.price,a.wallet,a.share,a.payment_id,a.ref,t.remote,t.st
  JOIN stripe_checkout_tax tax ON tax.ref=a.ref AND tax.cents IS NOT NULL
  JOIN professionals p ON p.user_id=r.seller LEFT JOIN stripe_transfers t ON t.request=r.id
  WHERE a.state='processed' AND a.mode=? AND r.payment='paid' AND r.status='completed' AND w.active=1 AND p.status='approved'
+ AND NOT EXISTS(SELECT 1 FROM refund_orders WHERE request=r.id)
  AND NOT EXISTS(SELECT 1 FROM stripe_holds h WHERE h.payment_id=a.payment_id)
  AND datetime((SELECT MAX(created) FROM request_events WHERE request=r.id AND status='completed'),'+7 days')<=datetime('now') AND t.remote IS NULL`
 export function finances(db,env){
@@ -221,11 +297,12 @@ export async function paySeller(db,id,env,authorize){
   const charge=intent.latest_charge,balance=charge?.balance_transaction
   if(intent.id!==a.payment_id||intent.status!=='succeeded'||intent.transfer_group!==a.ref||
      intent.amount_received!==a.price||intent.currency!=='brl'||charge?.disputed!==false||charge.amount_refunded!==0||
-     !validId(charge.id,'ch_')||balance?.currency!=='brl'||balance.status!=='available'||!Number.isSafeInteger(balance.net)||balance.net<=0||balance.net>a.price)fail(409,'Saldo ainda não liberado ou valor divergente.')
+    !validId(charge.id,'ch_')||balance?.currency!=='brl'||balance.status!=='available'||!Number.isSafeInteger(balance.net)||balance.net<=0||balance.net>a.price)fail(409,'Saldo ainda não liberado ou valor divergente.')
   const cents=Math.floor((balance.net-a.tax)*a.share/10000)
   transaction(db,()=>{
     authorize()
     if(!eligible()||cents<1)fail(409,'Revise o repasse.')
+    db.prepare('INSERT OR IGNORE INTO payment_net VALUES(?,?,?,?,?)').run(id,a.price-balance.net,balance.net-a.tax,balance.net-a.tax-cents,Date.now())
     db.prepare('INSERT OR IGNORE INTO stripe_transfers(request,cents,charge,started) VALUES(?,?,?,?)').run(id,cents,charge.id,Date.now())
     const reserved=db.prepare('SELECT * FROM stripe_transfers WHERE request=?').get(id)
     if(reserved?.charge!==charge.id||reserved.cents!==cents||Date.now()-reserved.started>23*3600000)fail(409,'Repasse pendente de conciliação manual.')
@@ -238,4 +315,42 @@ export async function paySeller(db,id,env,authorize){
     db.prepare("INSERT OR IGNORE INTO journal(request,source,debit,credit,cents) VALUES(?,?,'pedido','profissional',?)").run(id,result.id+'/transfer',cents)
   })
   return {ok:true}
+}
+
+export async function platformBalance(env){
+  const {mode}=stripeConfig(env)
+  const balance=await stripe(env,'/v1/balance')
+  if(balance?.object!=='balance'||balance.livemode!==(mode==='live'))fail(502,'Saldo indisponível para este ambiente.')
+  function brl(rows){
+    if(!Array.isArray(rows))fail(502,'Saldo indisponível.')
+    const amounts=rows.filter(r=>r?.currency==='brl').map(r=>r.amount)
+    if(!amounts.every(Number.isSafeInteger))fail(502,'Saldo inválido.')
+    return amounts.reduce((sum,n)=>sum+n,0)
+  }
+  return {available:brl(balance.available),pending:brl(balance.pending),mode,at:Date.now()}
+}
+
+export async function refundDispute(db,id,amount,reason,actor,env,authorize){
+  const {mode,enabled}=stripeConfig(env)
+  if(!enabled)fail(503,'Reembolsos aguardam configuração da Stripe.')
+  const row=transaction(db,()=>{
+    authorize()
+    const order=db.prepare(`SELECT r.price,a.payment_id,a.ref FROM requests r JOIN checkout_attempts a ON a.request=r.id
+      WHERE r.id=? AND r.status='disputed' AND r.payment='paid' AND a.state='processed' AND a.mode=?
+      AND ? NOT IN(r.buyer,r.seller) AND NOT EXISTS(SELECT 1 FROM stripe_transfers WHERE request=r.id)
+      AND NOT EXISTS(SELECT 1 FROM stripe_holds WHERE payment_id=a.payment_id)`).get(id,mode,actor)
+    if(!order||!validId(order.payment_id,'pi_')||!Number.isSafeInteger(amount)||amount<1||amount>order.price)fail(409,'Valor ou pedido indisponível para reembolso.')
+    db.prepare("INSERT OR IGNORE INTO refund_orders(request,amount,author,created,state,reason) VALUES(?,?,?,?,'sending',?)").run(id,amount,actor,Date.now(),reason)
+    const r=db.prepare('SELECT * FROM refund_orders WHERE request=?').get(id)
+    if(r.amount!==amount||r.state!=='sending'||Date.now()-r.created>23*3600000)fail(409,'Confira a conciliação antes de outra operação.')
+    return order
+  })
+  const result=await stripe(env,'/v1/refunds',{payment_intent:row.payment_id,amount},'kyze-refund-'+row.ref)
+  if(!validId(result.id,'re_')||result.amount!==amount||reference(result.payment_intent)!==row.payment_id||result.currency!=='brl')fail(502,'Reembolso pendente de conciliação.')
+  transaction(db,()=>{
+    db.prepare("UPDATE refund_orders SET remote=?,state=CASE WHEN state='confirmed' THEN state ELSE ? END WHERE request=?").run(result.id,result.status==='succeeded'?'awaiting_webhook':String(result.status||'pending'),id)
+    reconcileRefunds(db,row.payment_id,mode)
+    db.prepare("INSERT OR IGNORE INTO team_audit(actor,action,resource,reason) VALUES(?,'refund.response',?,?)").run(actor,String(id),'Resposta recebida. Conferir webhook de reembolso.')
+  })
+  return {pending:true}
 }

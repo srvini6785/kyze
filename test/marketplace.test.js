@@ -19,17 +19,20 @@ test('jornada local com persistência e isolamento de contas',async t=>{
   for(const path of ['/','/style.css','/app.js','/theme.js','/team.js','/logo.png','/simbolo.png'])assert.equal((await fetch(url+path)).status,200)
   assert.equal((await call('panel')).status,401)
   const account={name:'Pessoa A',email:'a@example.test',password:'uma senha longa'}
-  const register=await call('auth/register',account)
+  const sign=docs=>docs.map(d=>d.id+'-'+d.digest).join(',')
+  assert.equal((await call('auth/register',account)).status,409)
+  const registration={...account,signature:sign((await (await call('access-options')).json()).docs)}
+  const register=await call('auth/register',registration)
   assert.equal(register.status,200)
   const a=register.headers.get('set-cookie').split(';')[0]
   assert.equal((await call('auth/register',account)).status,409)
   assert.equal((await call('auth/login',{...account,password:'incorreta'})).status,401)
   assert.equal((await call('auth/login',account)).status,200)
   assert.equal((await call('professional',{bio:'Minha apresentação de serviços.'},a,{origin:'https://example.test'})).status,403)
-  const b=(await call('auth/register',{...account,name:'Pessoa B',email:'b@example.test'})).headers.get('set-cookie').split(';')[0]
+  const b=(await call('auth/register',{...registration,name:'Pessoa B',email:'b@example.test'})).headers.get('set-cookie').split(';')[0]
   const service={title:'Identidade de marca',description:'Criação da identidade visual da sua empresa.',category:'Design gráfico',price:16500,days:4}
   assert.equal((await call('services',service,a)).status,403)
-  assert.equal((await call('professional',{bio:'Minha apresentação de serviços.'},a)).status,200)
+  assert.equal((await call('professional',{signature:sign((await (await call('panel?view=profissional',undefined,a)).json()).docs),bio:'Minha apresentação de serviços.'},a)).status,200)
   assert.equal((await call('services',{...service,price:-1},a)).status,400)
   assert.equal((await call('services',service,a)).status,200)
   assert.equal((await call('services',{...service,id:1,days:5},a)).status,200)
@@ -44,14 +47,14 @@ test('jornada local com persistência e isolamento de contas',async t=>{
   assert.equal((await (await call('conversations',{service:1},b)).json()).id,thread)
   assert.equal((await call('messages',{thread,body:'Podemos conversar sobre o prazo?'},b)).status,201)
   assert.equal((await (await call('messages?thread='+thread,undefined,a)).json()).messages[0].name,'Pessoa B')
-  const c=(await call('auth/register',{...account,email:'c@example.test'})).headers.get('set-cookie').split(';')[0]
+  const c=(await call('auth/register',{...registration,email:'c@example.test'})).headers.get('set-cookie').split(';')[0]
   assert.equal((await call('messages?thread='+thread,undefined,c)).status,404)
   assert.equal((await call('messages',{thread,body:'Mensagem externa'},c)).status,404)
   assert.equal((await call('favorites',{saved:true,id:1},b)).status,200)
   assert.equal((await (await call('panel',undefined,b)).json()).favorites.length,1)
   assert.equal((await call('favorites',{saved:false,id:1},b)).status,200)
   assert.equal((await call('service-action',{id:1,action:'pause'},b)).status,404)
-  const pendingRequest=await call('orders',{id:1,brief:'Preciso contratar este trabalho.' ,price:16500,days:5,scope:service.description,title:'Identidade de marca'},b)
+  const pendingRequest=await call('orders',{signature:sign((await (await call('service?id=1')).json()).docs),id:1,brief:'Preciso contratar este trabalho.' ,price:16500,days:5,scope:service.description,title:'Identidade de marca'},b)
   assert.equal(pendingRequest.status,201)
   assert.equal((await call('service-action',{id:1,action:'pause'},a)).status,409)
   assert.equal((await call('order-action',{id:1,action:'cancel',note:'Cliente desistiu antes do início.'},b)).status,200)

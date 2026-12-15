@@ -7,6 +7,8 @@
   },
   "scripts": {
     "start": "node src/server.js",
+    "build": "node scripts/build-assets.js",
+    "check": "node scripts/check.js",
     "test": "node --test",
     "test:e2e": "playwright test",
     "test:all": "npm test && npm run test:e2e"

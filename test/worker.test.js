@@ -44,7 +44,7 @@ test('o Worker encaminha as APIs para a mesma loja persistente e os arquivos par
 
   const signup = await call('/api/auth/register', {
     method:'POST', headers:{'Content-Type':'application/json', Origin:origin},
-    body:JSON.stringify({name:'Design Studio', email:'studio@example.test', password:'uma senha de teste'})
+    body:JSON.stringify({signature:(await (await call('/api/access-options')).json()).docs.map(d=>d.id+'-'+d.digest).join(','),name:'Design Studio', email:'studio@example.test', password:'uma senha de teste'})
   })
   assert.equal(signup.status, 200)
   const cookie = signup.headers.get('set-cookie')
@@ -78,7 +78,7 @@ test('painéis de equipe aplicam RBAC, vínculo de conta, convites e exclusivida
   const env={MARKETPLACE:{idFromName:name=>name,get(){return new Marketplace({storage},env)}}}
   const call=(path,init={})=>worker.fetch(new Request(origin+path,init),env)
   async function account(name,email){
-    const response=await call('/api/auth/register',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin},body:JSON.stringify({name,email,password:'senha bem forte de teste'})})
+    const response=await call('/api/auth/register',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin},body:JSON.stringify({signature:(await (await call('/api/access-options')).json()).docs.map(d=>d.id+'-'+d.digest).join(','),name,email,password:'senha bem forte de teste'})})
     assert.equal(response.status,200)
     const raw=response.headers.get('set-cookie').match(/kyze=([a-f0-9]{64})/)[1]
     const id=db.prepare('SELECT id FROM users WHERE email=?').get(email).id

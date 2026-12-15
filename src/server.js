@@ -1,3 +1,4 @@
+import {publicPath,publicPage} from './seo.js'
 import http from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
@@ -12,6 +13,7 @@ if(production && (!origin || new URL(origin).protocol!=='https:' || new URL(orig
 const assets = new Map([
   ['/fold.jpg',['../web/fold.jpg','image/jpeg']],
   ['/', ['../web/index.html','text/html; charset=utf-8']],
+  ['/pages.js', ['../web/pages.js','text/javascript; charset=utf-8']],
   ['/app.js',['../web/app.js','text/javascript; charset=utf-8']],
   ['/service-images.js',['../web/service-images.js','text/javascript; charset=utf-8']],
   ['/theme.js', ['../web/theme.js','text/javascript; charset=utf-8']],
@@ -25,6 +27,7 @@ const assets = new Map([
 export function app(file=process.env.DATABASE_FILE||'data/kyze.sqlite') {
   const db = openStore(file)
   installSearch(db)
+  const environment={...process.env,MEDIA:localMedia(db)}
   const server = http.createServer(async (req,res) => {
     res.setHeader('X-Content-Type-Options','nosniff')
     res.setHeader('X-Frame-Options','DENY')
@@ -35,12 +38,23 @@ export function app(file=process.env.DATABASE_FILE||'data/kyze.sqlite') {
     res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; form-action 'self'; object-src 'none'; base-uri 'none'")
     try {
       const url = new URL(req.url, 'http://localhost')
+      if(req.method==='GET'&&publicPath(url.pathname)){
+        const host=origin||'http://'+req.headers.host
+        const result=await publicPage(db,url.pathname,host,()=>readFile(new URL('../web/index.html',import.meta.url),'utf8'),process.env.KYZE_ENVIRONMENT==='staging')
+        res.writeHead(result.status,Object.fromEntries(result.headers))
+        res.end(Buffer.from(await result.arrayBuffer()))
+        return
+      }
       if (req.method === 'GET' && assets.has(url.pathname)) {
         const [file,type] = assets.get(url.pathname)
         const bytes = await readFile(new URL(file, import.meta.url))
-        res.writeHead(200, {'Content-Type':type})
+        res.writeHead(200, {'Content-Type':type,'Cache-Control':'public, max-age=0, must-revalidate'})
         res.end(bytes)
         return
+      }
+      if(!url.pathname.startsWith('/api/')&&url.pathname!=='/healthz'){
+        res.writeHead(404,{'Content-Type':'text/html; charset=utf-8'})
+        res.end('<!doctype html><html lang="pt-BR"><title>Kyze</title><h1>404 · Página não encontrada</h1><a href="/">Explorar serviços</a></html>');return
       }
       const init = {method:req.method, headers:req.headers}
       if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -48,7 +62,7 @@ export function app(file=process.env.DATABASE_FILE||'data/kyze.sqlite') {
         init.duplex = 'half'
       }
       const client = process.env.TRUST_EDGE === '1' ? req.headers['x-kyze-client'] || req.socket.remoteAddress : req.socket.remoteAddress
-      const result = await handleApi(new Request(url, init), db, origin || 'http://' + req.headers.host, client, process.env)
+      const result = await handleApi(new Request(url, init), db, origin || 'http://' + req.headers.host, client, environment)
       res.writeHead(result.status, Object.fromEntries(result.headers))
       res.end(Buffer.from(await result.arrayBuffer()))
     } catch (error) {
@@ -65,4 +79,13 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
   const host=process.env.HOST||(production?'0.0.0.0':'127.0.0.1')
   server.listen(Number(process.env.PORT||3000),host,()=>console.log('Kyze em '+(origin||'http://'+host+':'+server.address().port)))
   for(const signal of ['SIGTERM','SIGINT'])process.once(signal,()=>server.close())
+}
+
+function localMedia(db){
+  db.exec('CREATE TABLE IF NOT EXISTS local_media(key TEXT PRIMARY KEY,bytes BLOB NOT NULL)')
+  return {
+    async get(key){const row=db.prepare('SELECT bytes FROM local_media WHERE key=?').get(key);return row?{body:row.bytes}:null},
+    async put(key,bytes){db.prepare('INSERT INTO local_media VALUES(?,?)').run(key,bytes)},
+    async delete(key){db.prepare('DELETE FROM local_media WHERE key=?').run(key)}
+  }
 }
