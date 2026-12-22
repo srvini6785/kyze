@@ -94,11 +94,18 @@ function renderTickets(rows,selected,access,permissions,extras,helpers,state){
     const own=Boolean(currentOperator&&row.assignedTo!=null&&String(row.assignedTo)===currentOperator)
     const canOpen=!row.assignedTo||own||elevated
     const label=row.assignedName?'Com '+row.assignedName:row.assignedTo?'Atendente atribuído':'Na fila'
-    const action=own||elevated||['Resolvido','Encerrado'].includes(row.status)?'<button type="button" class="ticket-queue__open" data-team-ticket="'+row.id+'" aria-label="Abrir chamado '+row.id+'">Abrir conversa '+icon('arrow')+'</button>':!row.assignedTo?'<button type="button" class="ticket-queue__open" data-team-claim="'+row.id+'" aria-label="Assumir chamado '+row.id+'">Assumir '+icon('arrow')+'</button>':'<span class="ticket-queue__assigned">Com '+esc(row.assignedName||'outro atendente')+'</span>'
+    const canClaim=!row.assignedTo&&row.status==='Aberto'&&permissions.includes('moderation.tickets.claim')
+    let action='<span class="ticket-queue__assigned">'+esc(label)+'</span>'
+    if(canClaim&&!elevated){
+      action='<button type="button" class="ticket-queue__open" data-team-claim="'+row.id+'" aria-label="Assumir chamado '+row.id+'">Assumir '+icon('arrow')+'</button>'
+    }else if(canOpen){
+      action='<button type="button" class="ticket-queue__open" data-team-ticket="'+row.id+'" aria-label="Abrir chamado '+row.id+'">Abrir conversa '+icon('arrow')+'</button>'
+    }
     return '<article class="ticket-queue__item" data-ticket-status="'+esc(row.status)+'" data-ticket-search="'+esc((row.subject+' '+row.requester+' '+(row.category||'')+' '+(row.assignedName||'')+' '+row.priority+' #'+row.id).toLocaleLowerCase('pt-BR'))+'"><div class="ticket-queue__item-head"><span class="ticket-queue__id">#'+row.id+'</span><span class="ticket-status ticket-status--'+(row.status==='Aberto'?'open':row.status==='Aguardando cliente'?'waiting':row.status==='Resolvido'?'resolved':row.status==='Encerrado'?'closed':'active')+'">'+esc(statusLabels[row.status]||row.status)+'</span></div><button type="button" class="ticket-queue__subject" data-team-ticket="'+(canOpen?row.id:'')+'" '+(canOpen?'':'disabled')+'>'+esc(row.subject)+'</button><p class="ticket-queue__requester">'+esc(row.category||'Geral')+' · '+esc(row.requester)+' · '+esc(label)+'</p><div class="ticket-queue__meta"><span class="ticket-priority ticket-priority--'+esc(row.priority||'normal')+'">Prioridade '+esc(row.priority==='high'?'alta':row.priority==='low'?'baixa':row.priority||'normal')+'</span><span>'+(row.unread&&selected?.id!==row.id?'<strong>'+esc(row.unread)+' não lidas</strong>':esc(row.replyCount||0)+' mensagens')+'</span></div><small class="ticket-queue__time">Atualizado '+esc(localDate(updated(row)?new Date(updated(row)).toISOString().slice(0,19).replace('T',' '):row.created||''))+'</small>'+action+'</article>'
   }).join('')
   const count=rows.length
   const queue='<aside class="ticket-queue" aria-label="Fila de chamados"><header class="ticket-queue__head"><div><p class="context">ATENDIMENTO</p><h3>Fila de chamados</h3></div><span class="ticket-queue__count" aria-label="'+count+' chamados">'+count+'</span></header><div class="ticket-queue__filters"><label class="ticket-search"><span class="visually-hidden">Buscar chamado</span>'+icon('search')+'<input type="search" data-ticket-search value="'+esc(state.queueSearch||'')+'" placeholder="Buscar assunto ou cliente" autocomplete="off"></label><label class="ticket-filter"><span class="visually-hidden">Filtrar chamados por status</span><select data-ticket-filter><option value="all" '+((state.queueFilter||'all')==='all'?'selected':'')+'>Todos os status</option>'+statuses.map(status=>'<option value="'+esc(status)+'" '+(state.queueFilter===status?'selected':'')+'>'+esc(statusLabels[status])+'</option>').join('')+'</select></label><label class="ticket-filter"><span class="visually-hidden">Ordenar chamados</span><select data-native data-ticket-order>'+Object.entries(sortLabels).map(([k,v])=>'<option value="'+k+'" '+(order===k?'selected':'')+'>'+v+'</option>').join('')+'</select></label></div><div class="ticket-queue__list" role="list" aria-label="Chamados">'+(rowsMarkup||'<p class="ticket-queue__empty">Nenhum chamado na fila. A lista será atualizada automaticamente.</p>')+'<p class="ticket-queue__empty ticket-queue__filtered" hidden>Nenhum chamado corresponde a esta busca.</p></div><small class="ticket-queue__refresh">Atualização automática a cada 15 segundos</small></aside>'
+  if(extras.ticketFailed)return '<div class="ticket-workspace">'+queue+'<section class="ticket-conversation ticket-conversation--empty" role="status"><div><h3>Não foi possível abrir a conversa</h3><p>'+esc(extras.ticketFailed)+'</p><button type="button" data-team-ticket="'+Number(state.ticket.id)+'">Tentar abrir novamente</button></div></section></div>'
   if(!selected)return '<div class="ticket-workspace">'+queue+'<section class="ticket-conversation ticket-conversation--empty"><div><span class="ticket-empty-icon">'+icon('chat')+'</span><h3>Escolha um chamado</h3><p>Assuma um chamado da fila para acessar a conversa, o histórico e as ações de atendimento.</p></div></section></div>'
   const own=Boolean(currentOperator&&selected.assignedTo!=null&&String(selected.assignedTo)===currentOperator)
   const canManage=own||Boolean(selected.assignedTo&&elevated)
@@ -226,16 +233,21 @@ export async function renderTeamPage(access,params,api,state,helpers){
   if(!access?.staff?.authenticated)return renderInvitation(access||{},params,helpers)
   const overview=await api('team/overview')
   const permissions=overview.permissions||[]
+  let ticketFailed=''
   const [queue,categories,members,audit,operators,selectedTicket]=await Promise.all([
     permissions.includes('moderation.queue')?api('team/queue'):Promise.resolve({profiles:[],services:[],tickets:[],disputes:[]}),
     permissions.includes('admin.categories.manage')?api('team/categories').then(value=>value.categories):Promise.resolve([]),
     permissions.includes('team.manage')||permissions.includes('team.invite.moderator')?api('team/members').then(value=>value.members):Promise.resolve([]),
     permissions.includes('team.audit.read')?api('team/audit').then(value=>value.events):Promise.resolve([]),
     permissions.includes('moderation.tickets.claim')?api('team/operators').then(value=>value.operators):Promise.resolve([]),
-    state.ticket?.id?api('team/ticket?id='+encodeURIComponent(state.ticket.id)).catch(()=>null):Promise.resolve(null)
+    state.ticket?.id&&permissions.includes('moderation.tickets.read')?api('team/ticket?id='+encodeURIComponent(state.ticket.id)).catch(error=>{
+      if(error.status===401||error.status===403)throw error
+      ticketFailed=error.status===404?'Este chamado saiu da sua fila. Confira os chamados disponíveis.':'Confira sua conexão e tente abrir a conversa novamente.'
+      return null
+    }):Promise.resolve(null)
   ])
   const isOwner=overview.role==='owner'&&permissions.includes('team.manage')
   const [finance,settings]=isOwner?await Promise.all([api('team/finance'),api('team/settings')]):[]
-  const extras={finance,settings,categories,members,audit,operators,searchResults:state.searchResults||[],lastInvite:state.lastInvite||'',ticket:selectedTicket||null,queueSearch:state.queueSearch||'',queueFilter:state.queueFilter||'all'}
+  const extras={ticketFailed,finance,settings,categories,members,audit,operators,searchResults:state.searchResults||[],lastInvite:state.lastInvite||'',ticket:selectedTicket||null,queueSearch:state.queueSearch||'',queueFilter:state.queueFilter||'all'}
   return dashboard(access,overview,queue,extras,helpers,state)
 }

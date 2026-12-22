@@ -18,8 +18,9 @@ async function compressImage(file){
     return new File([output],output.type==='image/webp'?'imagem.webp':'imagem.jpg',{type:output.type,lastModified:Date.now()})
   }finally{bitmap.close()}
 }
-function upload(serviceId,file,onProgress){
+function upload(serviceId,file,onProgress,replaceId){
   const body=new FormData();body.append('serviceId',String(serviceId));body.append('file',file,file.name)
+  if(replaceId)body.set('replaceId',String(replaceId))
   return new Promise((resolve,reject)=>{
     const xhr=new XMLHttpRequest();xhr.open('POST','/api/service-images');xhr.withCredentials=true;xhr.timeout=120000
     xhr.upload.onprogress=event=>{if(event.lengthComputable)onProgress(event.loaded/event.total)}
@@ -28,7 +29,7 @@ function upload(serviceId,file,onProgress){
     xhr.onload=()=>{
       let result
       try{result=JSON.parse(xhr.responseText)}catch{reject(Error('A resposta do servidor veio incompleta. Tente novamente.'));return}
-      if(xhr.status<200||xhr.status>=300){reject(Error(result?.error||(xhr.status===401?'Sua sessão expirou. Entre novamente e tente salvar o rascunho.':'Não foi possível enviar a imagem. Tente novamente.')));return}
+      if(xhr.status<200||xhr.status>=300){reject(Object.assign(Error(xhr.status===401?'Sua sessão expirou. Entre novamente e tente salvar o rascunho.':xhr.status<500&&result?.error||'Não foi possível enviar a imagem. Tente novamente.'),{status:xhr.status}));return}
       resolve(result)
     }
     xhr.send(body)
@@ -56,6 +57,9 @@ export function enhanceServiceImageEditor(root,announce){
     if(!progress.textContent)progress.hidden=true
   }
   root.querySelectorAll('form[data-action="services"]').forEach(form=>{
+    const markEdited=()=>{form.dataset.changed='true'}
+    form.addEventListener('input',markEdited,{signal})
+    form.addEventListener('change',markEdited,{signal})
     const items=[...form.querySelectorAll('[data-image-id]')].map(row=>({id:Number(row.dataset.imageId),url:row.querySelector('img').src,file:null,removed:false,key:'saved-'+row.dataset.imageId}))
     const state={items};imageStates.set(form,state)
     const files=form.querySelector('[data-image-files]'),drop=form.querySelector('[data-image-drop]')
@@ -65,6 +69,7 @@ export function enhanceServiceImageEditor(root,announce){
         if(!allowedTypes.has(file.type)||file.size>25*1024*1024){announce('Escolha JPEG, PNG ou WebP de até 25 MB.');continue}
         const url=URL.createObjectURL(file);urls.add(url);state.items.push({id:null,url,file,removed:false,key:'pending-'+Math.random().toString(36).slice(2)})
       }
+      markEdited()
       updateList(form,state)
     }
     files.addEventListener('change',()=>{add([...files.files]);files.value=''}, {signal})
@@ -77,6 +82,7 @@ export function enhanceServiceImageEditor(root,announce){
       const button=event.target.closest('[data-image-remove],[data-image-up],[data-image-down]');if(!button)return
       const row=button.closest('.service-image-thumb'),item=state.items.find(entry=>entry.key===row?.dataset.imageKey)
       if(!item)return
+      markEdited()
       if(button.hasAttribute('data-image-remove')){item.removed=true;if(item.file){URL.revokeObjectURL(item.url);urls.delete(item.url)}}
       else{const active=state.items.filter(entry=>!entry.removed),index=active.indexOf(item),target=index+(button.hasAttribute('data-image-up')?-1:1);if(target>=0&&target<active.length){const other=active[target],a=state.items.indexOf(item),b=state.items.indexOf(other);state.items[a]=other;state.items[b]=item}}
       updateList(form,state)
@@ -98,8 +104,10 @@ export async function saveServiceImages(form,serviceId,api){
       if(!item.file)continue
       say('Preparando imagem '+(index+1)+' de '+active.length+'…')
       const file=await compressImage(item.file)
-      const result=await upload(serviceId,file,fraction=>say('Enviando imagem '+(index+1)+' de '+active.length+' · '+Math.round(fraction*100)+'%'))
-      item.id=result.image.id;item.url=result.image.url;item.file=null;item.key='saved-'+item.id
+      const previous=state.items.find(entry=>entry.removed&&entry.id)
+      const result=await upload(serviceId,file,fraction=>say('Enviando imagem '+(index+1)+' de '+active.length+' · '+Math.round(fraction*100)+'%'),previous?.id)
+      if(previous)previous.id=null
+      item.id=result.image.id;item.url=result.image.url;item.file=null
     }
     for(const item of state.items.filter(entry=>entry.removed&&entry.id)){
       say('Removendo imagem…');await api('service-images/delete',{serviceId,imageId:item.id});item.id=null

@@ -24,7 +24,7 @@ const env={KYZE_ENVIRONMENT:'production',PUBLIC_ORIGIN:origin,ASSETS:{async fetc
 const market=new Marketplace({storage},env)
 const get=(path,init)=>worker.fetch(new Request(origin+path,init),env)
 try{
-  for(const name of ['index.html','style.css','app.js','pages.js','team.js','service-images.js','theme.js','motion.js','logo.png','simbolo.png','favicon.png','fold.jpg']){
+  for(const name of ['index.html','style.css','app.js','pages.js','team.js','service-images.js','theme.js','motion.js', 'orbit.js', 'orbit-worker.js', 'kyze-word.svg', 'crystal-poster.webp','logo.png','simbolo.png','favicon.png','fold.jpg']){
     const url=new URL('../dist/'+name,import.meta.url)
     assert.ok((await stat(url)).size)
     assert.deepEqual(await readFile(url),await readFile(new URL('../'+(['logo.png','simbolo.png'].includes(name)?'':'web/')+name,import.meta.url)))
@@ -82,5 +82,5 @@ try{
   }
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok')
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
-  console.log(JSON.stringify({assets:12,routes:10,queries:48,elapsedMs,session:'ok',oauthRedirects:2,integrity:'ok',runtime:'Node/SQLite, adaptador Worker'}))
+  console.log(JSON.stringify({assets:16,routes:10,queries:48,elapsedMs,session:'ok',oauthRedirects:2,integrity:'ok',runtime:'Node/SQLite, adaptador Worker'}))
 }finally{db.close()}

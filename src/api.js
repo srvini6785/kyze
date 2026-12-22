@@ -1,4 +1,6 @@
-import {available,identity,pendingIdentity} from './identity.js'
+import {enqueueRemoval,removeMedia} from './media-cleanup.js'
+import {available,identity,pendingIdentity,consumeIdentity,linkedUser,socialOnly} from './identity.js'
+import {accessMethods,manageAccess} from './auth-methods.js'
 import {accept,manifest,checkUpdates,library,scheduled} from './governance.js'
 import {accountApi,dashboardData,restricted,attachments} from './account.js'
 import {profileData,listingData,taxonomy,clean} from './discovery.js'
@@ -91,13 +93,13 @@ export async function handleApi(request, db, origin, client, env=process.env) {
     if(method==='GET' && path==='/healthz'){db.prepare('SELECT 1').get();return json({ok:true})}
     const now = Date.now()
     scheduled(db,env,now)
-    if(path.startsWith('/api/identity/')){
-      rateLimit(db,'identity',client,now,30)
-      return await identity({db,env,request,url,headers,now,readBoundedBody})
-    }
     const cookie = /(?:^|;\s*)kyze=([0-9a-f]{64})(?:;|$)/.exec(request.headers.get('cookie') || '')
     const token = digest(cookie?.[1] || '')
     const user = db.prepare('SELECT u.id,u.name,u.email FROM sessions JOIN users u ON u.id=user_id WHERE token=? AND expires>?').get(token, now)
+    if(path.startsWith('/api/identity/')){
+      rateLimit(db,'identity',client,now,30)
+      return await identity({db,env,request,url,headers,now,readBoundedBody,user,token})
+    }
     let data = {}
     let uploadForm=null
     if (method==='POST') {
@@ -136,10 +138,12 @@ export async function handleApi(request, db, origin, client, env=process.env) {
       }
     }
     if(user&&restricted(db,user.id)){
+      user.restricted=true
       // Keep access to existing obligations, security settings and appeals.
       const reads=['me','privacy','legal','tickets','orders','panel','notices','session-count','attachments','categories','catalog','service','service-images']
-      const writes=['logout','cases','case-response','export','tickets','reply','order-note','accept','notices','change-password','recovery-code','session-revoke','logout-others','reopen','preferences']
+      const writes=['logout','cases','case-response','export','tickets','reply','order-note','accept','notices','change-password','recovery-code','session-revoke','logout-others','reopen','preferences','access-cancel']
       const allowed=method==='GET'?reads.includes(path.slice(5)):method==='POST'&&(writes.includes(path.slice(5))||
+        path==='/api/access-methods'&&['password','unlink'].includes(data.action)||
         path==='/api/order-action'&&['cancel','deliver','complete','revise','dispute'].includes(data.action))
       if(!allowed)fail(403,'Conta com acesso restrito. Consulte Privacidade para recorrer.')
     }
@@ -156,12 +160,19 @@ export async function handleApi(request, db, origin, client, env=process.env) {
     }
     if(method==='GET'&&path==='/api/access-options'){
       const flow=pendingIdentity(db,request,now)
-      const registered=flow&&db.prepare("SELECT 1 FROM oauth_accounts WHERE provider=? AND subject=?").get(flow.provider,flow.subject)
-      return json({providers:available(env),docs:manifest(db,'cadastro'),pending:flow?{provider:flow.provider,registered:Boolean(registered)}:null})
+      const providers=available(env)
+      const pending=flow&&providers.includes(flow.provider)?{provider:flow.provider,registered:Boolean(linkedUser(db,flow))}:null
+      return json({providers,docs:manifest(db,'cadastro'),pending,setup:['development','staging'].includes(env.KYZE_ENVIRONMENT)})
+    }
+    if(method==='POST'&&path==='/api/access-cancel'){
+      onlyKeys(data,[])
+      const flow=pendingIdentity(db,request,now,user?token:'')
+      if(flow)db.prepare('DELETE FROM oauth_pending WHERE state=?').run(flow.state)
+      return json({ok:true})
     }
     if(path==='/api/attachments'&&['GET','POST'].includes(method))return await attachments({db,user,data,method,url,headers,now,json,allow:row=>allowAttachment(db,request,user,token,now,row)})
     if(user&&['privacy','case-response','export','preferences','notices','session-revoke','reopen','cases','accept','order-note'].includes(path.slice(5))&&path.startsWith('/api/')){
-      const response=await accountApi({db,user,token,method,path,data,env,now,url,rate:(k,n)=>rateLimit(db,k,client,now,n)})
+      const response=await accountApi({db,user,token,request,method,path,data,env,now,url,rate:(k,n)=>rateLimit(db,k,client,now,n)})
       if(response)return json(response)
     }
     if(path.startsWith('/api/team/')){
@@ -216,16 +227,17 @@ export async function handleApi(request, db, origin, client, env=process.env) {
     }
     if(method==='POST'&&path==='/api/auth/social'){
       rateLimit(db,'social',client,now,25)
+      if(user)fail(409,'Saia da conta atual antes de entrar com outra identidade.')
+      onlyKeys(data,['name','signature'])
       const flow=pendingIdentity(db,request,now)
-      if(!flow)fail(401,'A confirmação expirou. Entre novamente.')
-      let account=db.prepare('SELECT user_id AS id FROM oauth_accounts WHERE provider=? AND subject=?').get(flow.provider,flow.subject)
-      const password=account?null:await passwordHash(field(data,'password',12,128))
+      if(!flow||!available(env).includes(flow.provider))fail(401,'A confirmação expirou. Entre novamente.')
       return transaction(db,()=>{
-        if(!db.prepare('DELETE FROM oauth_pending WHERE state=? AND expires>?').run(flow.state,Date.now()).changes)fail(401,'Confirmação expirada.')
+        consumeIdentity(db,flow,'login')
+        let account=linkedUser(db,flow)
         if(!account){
           if(!flow.email)fail(403,'O provedor não confirmou o e-mail. Use a entrada por e-mail.')
-          account=db.prepare('INSERT INTO users(name,email,password) VALUES(?,?,?) ON CONFLICT DO NOTHING RETURNING id').get(field(data,'name',2,60),flow.email,password)
-          if(!account)fail(409,'Já existe uma conta com esse e-mail. Use o método original.')
+          account=db.prepare('INSERT INTO users(name,email,password) VALUES(?,?,?) ON CONFLICT DO NOTHING RETURNING id').get(field(data,'name',2,60),flow.email,socialOnly)
+          if(!account)fail(409,'Use o acesso original da conta e vincule o provedor em Segurança.')
           accept(db,env,account.id,'cadastro',data.signature)
           db.prepare('INSERT INTO oauth_accounts VALUES(?,?,?)').run(flow.provider,flow.subject,account.id)
         }
@@ -285,7 +297,13 @@ export async function handleApi(request, db, origin, client, env=process.env) {
       }
       return openSession(account)
     }
-    if(method==='GET' && path==='/api/me') return json({user:user||null})
+    if(method==='GET' && path==='/api/me'){
+      if(!user&&cookie){
+        const expired=db.prepare('SELECT 1 FROM sessions WHERE token=? AND expires<=?').get(token,now)
+        return json({user:null,session:expired?'expired':'revoked'})
+      }
+      return json({user:user||null})
+    }
     if(!user) fail(401,'Entre na sua conta.')
     const id=user.id
     if(method==='GET' && path==='/api/favorite-ids'){
@@ -296,7 +314,11 @@ export async function handleApi(request, db, origin, client, env=process.env) {
       return json({removed})
     }
     if(method==='GET' && path==='/api/session-count'){
-      return json({others:db.prepare('SELECT count(*) AS n FROM sessions WHERE user_id=? AND token<>? AND expires>?').get(id,token,now).n})
+      return json({others:db.prepare('SELECT count(*) AS n FROM sessions WHERE user_id=? AND token<>? AND expires>?').get(id,token,now).n,methods:accessMethods(db,request,user,token,env)})
+    }
+    if(method==='POST'&&path==='/api/access-methods'){
+      rateLimit(db,'access-methods:'+id,client,now,8)
+      return await manageAccess({db,request,user,token,data,env,openSession})
     }
     if(method==='POST' && ['/api/recovery-code','/api/change-password'].includes(path)){
       const key=digest('recovery-code/'+id)
@@ -332,10 +354,14 @@ export async function handleApi(request, db, origin, client, env=process.env) {
       checkUpdates(db,id,'cadastro')
       checkUpdates(db,id,'profissional')
       onlyKeys(data,['id'])
-      if(db.prepare('SELECT 1 FROM hidden_services WHERE service=?').get(data.id))fail(409,'Anúncio suspenso. Consulte a medida em Privacidade.')
       rateLimit(db,'submit-service:'+id,client,now,20)
       const service=integer(data.id,2147483647)
       transaction(db,()=>{
+        const draft=db.prepare("SELECT s.category,p.status FROM services s JOIN professionals p ON p.user_id=s.user_id WHERE s.id=? AND s.user_id=? AND s.status='draft'").get(service,id)
+        if(!draft)fail(409,'Anúncio indisponível para envio.')
+        if(draft.status==='suspended')fail(403,'Seu perfil profissional está suspenso.')
+        if(!activeCategories().includes(draft.category))fail(409,'Escolha uma categoria ativa e salve o rascunho antes de enviar.')
+        if(db.prepare('SELECT 1 FROM hidden_services WHERE service=?').get(service))fail(409,'Anúncio suspenso. Consulte a medida em Privacidade.')
         const result=db.prepare("INSERT INTO service_reviews(service_id) SELECT id FROM services WHERE id=? AND user_id=? AND status='draft' AND NOT EXISTS(SELECT 1 FROM service_images i WHERE i.service_id=services.id AND i.state='pending') ON CONFLICT DO NOTHING").run(service,id)
         if(!result.changes)fail(409,'Anúncio indisponível para envio.')
         db.prepare("INSERT INTO service_review_state(service_id,professional,state,note,updated) VALUES(?,?,'pending','',CURRENT_TIMESTAMP) ON CONFLICT(service_id) DO UPDATE SET professional=excluded.professional,state='pending',note='',updated=CURRENT_TIMESTAMP").run(service,id)
@@ -464,44 +490,70 @@ export async function handleApi(request, db, origin, client, env=process.env) {
     if(method==='POST'&&path==='/api/service-images'){
       if(!env.MEDIA)fail(503,'O armazenamento de imagens ainda não está configurado.')
       rateLimit(db,'media-upload:user:'+id,'account',now,30)
-      if(!uploadForm||uploadForm.getAll('serviceId').length!==1||uploadForm.getAll('file').length!==1||[...uploadForm.keys()].some(key=>!['serviceId','file'].includes(key)))fail(400,'Dados de upload inválidos.')
-      const service=integer(Number(uploadForm.get('serviceId')),2147483647)
+      if(!uploadForm||uploadForm.getAll('serviceId').length!==1||uploadForm.getAll('file').length!==1||uploadForm.getAll('replaceId').length>1||[...uploadForm.keys()].some(key=>!['serviceId','file','replaceId'].includes(key)))fail(400,'Dados de upload inválidos.')
+      const formId=name=>{
+        const raw=uploadForm.get(name)
+        if(typeof raw!=='string'||!/^[1-9]\d{0,9}$/.test(raw))fail(400,'Identificador de imagem inválido.')
+        return integer(Number(raw),2147483647)
+      }
+      const service=formId('serviceId'),replaceId=uploadForm.has('replaceId')?formId('replaceId'):null
       const file=uploadForm.get('file')
       if(!file||typeof file.arrayBuffer!=='function'||!Number.isSafeInteger(file.size)||file.size<1||file.size>SERVICE_IMAGE_LIMIT)fail(413,'Cada imagem deve ter até 8 MB.')
       const sanitized=sanitizeServiceImage(new Uint8Array(await file.arrayBuffer()))
       const key='services/'+service+'/'+randomBytes(24).toString('hex')+'.'+sanitized.extension
-      let position=0
+      let position=0,previous=null
       const reservation=transaction(db,()=>{
         const owned=db.prepare("SELECT 1 FROM services WHERE id=? AND user_id=? AND status='draft' AND NOT EXISTS(SELECT 1 FROM service_reviews WHERE service_id=services.id)").get(service,id)
         if(!owned)fail(404,'Rascunho indisponível para receber imagens.')
         const count=db.prepare("SELECT (SELECT count(*) FROM service_images WHERE owner=? AND service_id=? AND state IN ('pending','ready')) AS serviceCount,COALESCE(sum(size),0) AS bytes FROM service_images WHERE owner=? AND state IN ('pending','ready')").get(id,service,id)
-        if(count.serviceCount>=SERVICE_IMAGE_COUNT)fail(409,'Cada anúncio pode ter até 6 imagens.')
-        if(count.bytes+sanitized.bytes.byteLength>SERVICE_IMAGE_QUOTA)fail(413,'Você atingiu a cota de 30 MB em imagens.')
-        position=db.prepare("SELECT COALESCE(MAX(position),-1)+1 AS next FROM service_images WHERE service_id=? AND state IN ('pending','ready')").get(service).next
+        if(replaceId){
+          previous=db.prepare("SELECT object_key AS objectKey,size,position FROM service_images WHERE id=? AND service_id=? AND owner=? AND state='ready'").get(replaceId,service,id)
+          if(!previous)fail(409,'A imagem anterior mudou. Atualize o rascunho.')
+        }
+        if(count.serviceCount-(previous?1:0)>=SERVICE_IMAGE_COUNT)fail(409,'Cada anúncio pode ter até 6 imagens.')
+        if(count.bytes-(previous?.size||0)+sanitized.bytes.byteLength>SERVICE_IMAGE_QUOTA)fail(413,'Você atingiu a cota de 30 MB em imagens.')
+        position=previous?.position??db.prepare("SELECT COALESCE(MAX(position),-1)+1 AS next FROM service_images WHERE service_id=? AND state IN ('pending','ready')").get(service).next
         return db.prepare("INSERT INTO service_images(service_id,owner,object_key,content_type,size,position,state,created) VALUES(?,?,?,?,?,?,'pending',?) RETURNING id,position").get(service,id,key,sanitized.contentType,sanitized.bytes.byteLength,position,now)
       })
       let saved=false
       try{
         await env.MEDIA.put(key,sanitized.bytes,{httpMetadata:{contentType:sanitized.contentType,cacheControl:'public, max-age=3600'}})
         saved=true
-        const ready=db.prepare("UPDATE service_images SET state='ready' WHERE id=? AND owner=? AND state='pending' AND EXISTS(SELECT 1 FROM services s WHERE s.id=service_images.service_id AND s.user_id=service_images.owner AND s.status='draft' AND NOT EXISTS(SELECT 1 FROM service_reviews v WHERE v.service_id=s.id))").run(reservation.id,id)
-        if(!ready.changes)fail(503,'Não foi possível concluir o armazenamento da imagem.')
+        transaction(db,()=>{
+          // A imagem substituída continua disponível até o armazenamento confirmar a nova.
+          if(previous){
+            const removed=db.prepare("DELETE FROM service_images WHERE id=? AND service_id=? AND owner=? AND state='ready' AND object_key=?").run(replaceId,service,id,previous.objectKey)
+            if(!removed.changes)fail(409,'A imagem anterior mudou. Atualize o rascunho.')
+            enqueueRemoval(db,previous.objectKey,now)
+          }
+          const ready=db.prepare("UPDATE service_images SET state='ready' WHERE id=? AND owner=? AND state='pending' AND EXISTS(SELECT 1 FROM services s WHERE s.id=service_images.service_id AND s.user_id=service_images.owner AND s.status='draft' AND NOT EXISTS(SELECT 1 FROM service_reviews v WHERE v.service_id=s.id))").run(reservation.id,id)
+          if(!ready.changes)fail(503,'Não foi possível concluir o armazenamento da imagem.')
+        })
       }catch(error){
-        if(saved)await env.MEDIA.delete(key).catch(()=>{})
-        transaction(db,()=>db.prepare("DELETE FROM service_images WHERE id=? AND owner=? AND state='pending'").run(reservation.id,id))
+        transaction(db,()=>{
+          db.prepare("DELETE FROM service_images WHERE id=? AND owner=? AND state='pending' AND object_key=?").run(reservation.id,id,key)
+          if(saved)enqueueRemoval(db,key,now)
+        })
+        if(saved)await removeMedia(db,env.MEDIA,[{objectKey:key}])
         if(error.status)throw error
         fail(503,'Não foi possível armazenar a imagem. Tente novamente.')
       }
+      if(previous)await removeMedia(db,env.MEDIA,[previous])
       return json({ok:true,image:{id:reservation.id,url:'/api/service-images/'+reservation.id,position:reservation.position,contentType:sanitized.contentType,size:sanitized.bytes.byteLength}},201)
     }
     if(method==='POST'&&path==='/api/service-images/delete'){
       onlyKeys(data,['serviceId','imageId'])
       const service=integer(data.serviceId,2147483647),image=integer(data.imageId,2147483647)
-      const row=db.prepare("SELECT i.object_key AS objectKey FROM service_images i JOIN services s ON s.id=i.service_id WHERE i.id=? AND i.service_id=? AND i.owner=? AND s.user_id=? AND s.status='draft' AND i.state='ready' AND NOT EXISTS(SELECT 1 FROM service_reviews WHERE service_id=s.id)").get(image,service,id,id)
-      if(!row)fail(404,'Imagem indisponível neste rascunho.')
-      if(!env.MEDIA)fail(503,'O armazenamento de imagens está indisponível.')
-      try{await env.MEDIA.delete(row.objectKey)}catch{fail(503,'Não foi possível remover a imagem. Tente novamente.')}
-      db.prepare("DELETE FROM service_images WHERE id=? AND service_id=? AND owner=?").run(image,service,id)
+      const removed=transaction(db,()=>{
+        const row=db.prepare("SELECT i.object_key AS objectKey FROM service_images i JOIN services s ON s.id=i.service_id WHERE i.id=? AND i.service_id=? AND i.owner=? AND s.user_id=? AND s.status='draft' AND i.state='ready' AND NOT EXISTS(SELECT 1 FROM service_reviews WHERE service_id=s.id)").get(image,service,id,id)
+        if(!row)fail(404,'Imagem indisponível neste rascunho.')
+        if(!env.MEDIA)fail(503,'O armazenamento de imagens está indisponível.')
+        const changed=db.prepare("DELETE FROM service_images WHERE id=? AND service_id=? AND owner=? AND state='ready' AND object_key=?").run(image,service,id,row.objectKey)
+        if(!changed.changes)fail(409,'A imagem já está sendo alterada.')
+        enqueueRemoval(db,row.objectKey,now)
+        return row
+      })
+      await removeMedia(db,env.MEDIA,[removed])
       return json({ok:true})
     }
     if(method==='POST'&&path==='/api/service-images/reorder'){
@@ -554,50 +606,60 @@ export async function handleApi(request, db, origin, client, env=process.env) {
         checkUpdates(db,id,'profissional')
         if(db.prepare('SELECT 1 FROM hidden_services WHERE service=?').get(service))fail(409,'Anúncio suspenso. Consulte a medida em Privacidade.')
         if(!db.prepare("SELECT 1 FROM professionals WHERE user_id=? AND status='approved'").get(id))fail(403,'Seu perfil profissional precisa estar aprovado para republicar.')
+        if(!activeCategories().includes(owned.category))fail(409,'A categoria deste anúncio foi desativada. Duplique o anúncio para alterar a categoria.')
         const changed=db.prepare("UPDATE services SET status='published' WHERE id=? AND user_id=? AND status='archived'").run(service,id)
         if(!changed.changes)fail(409,'Somente anúncios pausados podem ser republicados.')
         return json({ok:true,status:'published'})
       }
       if(action==='duplicate'){
+        if(db.prepare("SELECT 1 FROM service_images WHERE service_id=? AND state='pending'").get(service))fail(409,'Aguarde a alteração das imagens antes de duplicar.')
         const sourceImages=db.prepare("SELECT object_key AS objectKey,content_type AS contentType,size,position FROM service_images WHERE service_id=? AND owner=? AND state='ready' ORDER BY position,id").all(service,id)
         if(sourceImages.length&&!env.MEDIA)fail(503,'O armazenamento de imagens está indisponível.')
         const usage=db.prepare("SELECT COALESCE(sum(size),0) AS bytes FROM service_images WHERE owner=? AND state IN ('pending','ready')").get(id).bytes
         if(usage+sourceImages.reduce((sum,image)=>sum+image.size,0)>SERVICE_IMAGE_QUOTA)fail(413,'A cópia excederia sua cota de 30 MB em imagens.')
-        const copy=db.prepare("INSERT INTO services(user_id,title,description,category,price,days,status) SELECT user_id,title,description,category,price,days,'draft' FROM services WHERE id=? AND user_id=? RETURNING id").get(service,id)
-        if(!copy)fail(404,'Anúncio indisponível para duplicação.')
+        let copy
         const copied=[]
         try{
           for(const image of sourceImages){
             const object=await env.MEDIA.get(image.objectKey)
             if(!object)fail(503,'Uma imagem não pôde ser copiada. Tente novamente.')
             const extension=image.contentType==='image/jpeg'?'jpg':image.contentType==='image/png'?'png':'webp'
-            const objectKey='services/'+copy.id+'/'+randomBytes(24).toString('hex')+'.'+extension
+            const objectKey='services/copies/'+randomBytes(24).toString('hex')+'.'+extension
             await env.MEDIA.put(objectKey,object.body,{httpMetadata:{contentType:image.contentType,cacheControl:'public, max-age=3600'}})
             copied.push({...image,objectKey})
           }
           transaction(db,()=>{
+            const current=db.prepare('SELECT user_id,title,description,category,price,days FROM services WHERE id=? AND user_id=?').get(service,id)
+            const keys=db.prepare('SELECT object_key FROM service_images WHERE service_id=? AND owner=? ORDER BY position,id').all(service,id)
+            if(!current||Object.keys(current).some(k=>owned[k]!==current[k])||keys.length!==sourceImages.length||keys.some((row,i)=>row.object_key!==sourceImages[i].objectKey))fail(409,'O anúncio mudou. Atualize a página antes de duplicar.')
+            const total=db.prepare('SELECT COALESCE(sum(size),0) AS bytes FROM service_images WHERE owner=?').get(id).bytes
+            if(total+copied.reduce((sum,image)=>sum+image.size,0)>SERVICE_IMAGE_QUOTA)fail(413,'A cópia excederia sua cota de 30 MB em imagens.')
+            copy=db.prepare("INSERT INTO services(user_id,title,description,category,price,days,status) SELECT user_id,title,description,category,price,days,'draft' FROM services WHERE id=? AND user_id=? RETURNING id").get(service,id)
             db.prepare('INSERT INTO listing_details SELECT ?,info FROM listing_details WHERE service=?').run(copy.id,service)
             copied.forEach(image=>db.prepare("INSERT INTO service_images(service_id,owner,object_key,content_type,size,position,state,created) VALUES(?,?,?,?,?,?,'ready',?)").run(copy.id,id,image.objectKey,image.contentType,image.size,image.position,now))
           })
         }catch(error){
-          await Promise.all(copied.map(image=>env.MEDIA.delete(image.objectKey).catch(()=>{})))
-          db.prepare('DELETE FROM services WHERE id=? AND user_id=?').run(copy.id,id)
+          transaction(db,()=>copied.forEach(image=>enqueueRemoval(db,image.objectKey,now)))
+          await removeMedia(db,env.MEDIA,copied)
           if(error.status)throw error
           fail(503,'Não foi possível duplicar as imagens. Tente novamente.')
         }
         return json({ok:true,id:copy.id,status:'draft'},201)
       }
-      const removable=db.prepare("SELECT 1 FROM services WHERE id=? AND user_id=? AND status IN ('draft','archived') AND NOT EXISTS(SELECT 1 FROM service_reviews WHERE service_id=services.id) AND NOT EXISTS(SELECT 1 FROM requests WHERE service=services.id) AND NOT EXISTS(SELECT 1 FROM conversations WHERE service_id=services.id)").get(service,id)
-      if(!removable)fail(409,'Este anúncio está publicado, em análise ou tem conversas/contratações vinculadas.')
-      const oldImages=db.prepare('SELECT id,object_key AS objectKey FROM service_images WHERE service_id=? AND owner=?').all(service,id)
-      if(oldImages.length&&!env.MEDIA)fail(503,'O armazenamento de imagens está indisponível.')
-      try{if(env.MEDIA)await Promise.all(oldImages.map(image=>env.MEDIA.delete(image.objectKey)))}catch{fail(503,'Não foi possível remover as imagens. Tente novamente.')}
-      transaction(db,()=>{
+      const removed=transaction(db,()=>{
+        const removable=db.prepare("SELECT 1 FROM services WHERE id=? AND user_id=? AND status IN ('draft','archived') AND NOT EXISTS(SELECT 1 FROM service_reviews WHERE service_id=services.id) AND NOT EXISTS(SELECT 1 FROM requests WHERE service=services.id) AND NOT EXISTS(SELECT 1 FROM conversations WHERE service_id=services.id)").get(service,id)
+        if(!removable)fail(409,'Este anúncio está publicado, em análise ou tem conversas/contratações vinculadas.')
+        if(db.prepare("SELECT 1 FROM service_images WHERE service_id=? AND state='pending'").get(service))fail(409,'Aguarde a alteração das imagens antes de excluir.')
+        const oldImages=db.prepare('SELECT id,object_key AS objectKey FROM service_images WHERE service_id=? AND owner=?').all(service,id)
+        if(oldImages.length&&!env.MEDIA)fail(503,'O armazenamento de imagens está indisponível.')
+        for(const image of oldImages)enqueueRemoval(db,image.objectKey,now)
         db.prepare('DELETE FROM favorites WHERE service_id=?').run(service)
         db.prepare('DELETE FROM service_review_state WHERE service_id=?').run(service)
         db.prepare('DELETE FROM service_images WHERE service_id=? AND owner=?').run(service,id)
         db.prepare('DELETE FROM services WHERE id=? AND user_id=?').run(service,id)
+        return oldImages
       })
+      await removeMedia(db,env.MEDIA,removed)
       return json({ok:true,deleted:true})
     }
     if(method==='POST' && path==='/api/favorites') {

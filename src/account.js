@@ -1,4 +1,6 @@
 import {verifyPassword} from './recovery.js'
+import {accessMethods} from './auth-methods.js'
+import {consumeIdentity,linkedUser,pendingIdentity,socialOnly} from './identity.js'
 import {accept,fail,manifest,hash,renewalDue} from './governance.js'
 import {clean,profileData} from './discovery.js'
 import {transaction} from './requests.js'
@@ -44,7 +46,7 @@ export async function attachments({db,user,data,method,url,headers,now,json,allo
     return db.prepare('INSERT INTO attachments(author,kind,target,mime,bytes,created) VALUES(?,?,?,?,?,?) RETURNING id').get(user.id,kind,target,image.contentType,image.bytes,now)
   }),201)
 }
-export async function accountApi({db,user,token,method,path,data,env,now,url,rate}){
+export async function accountApi({db,user,token,request,method,path,data,env,now,url,rate}){
   const id=user.id
   if(method==='GET'&&path==='/api/privacy'){
     const proofs=db.prepare('SELECT a.*,d.title,d.slug FROM acceptances a JOIN documents d ON a.document=d.id WHERE user_id=? ORDER BY accepted DESC').all(id)
@@ -55,7 +57,7 @@ export async function accountApi({db,user,token,method,path,data,env,now,url,rat
     const cases=db.prepare('SELECT id,kind,category,entity,rule,description,created,status,result,due,parent FROM cases WHERE creator=? ORDER BY id DESC').all(id)
     const sessions=db.prepare(`SELECT s.token,s.expires,i.device,i.created FROM sessions s LEFT JOIN session_info i ON i.token=s.token WHERE s.user_id=? AND s.expires>? ORDER BY s.expires DESC`).all(id,now).map(({token:t,...r})=>({...r,current:t===token,key:hash(t)}))
     const history=db.prepare("SELECT l.case_id,l.created,l.status,l.note,l.actor=c.creator AS mine FROM case_log l JOIN cases c ON c.id=l.case_id WHERE c.creator=? ORDER BY l.id").all(id)
-    return {settings:settings(db,id),proofs,cases,history,pending,sessions}
+    return {settings:settings(db,id),proofs,cases,history,pending,sessions,methods:accessMethods(db,request,user,token,env)}
   }
   if(method==='GET'&&path==='/api/notices'){
     const before=Number(url.searchParams.get('before'))||Number.MAX_SAFE_INTEGER
@@ -105,7 +107,11 @@ export async function accountApi({db,user,token,method,path,data,env,now,url,rat
     const kind=clean(data.kind),category=clean(data.category),entity=clean(data.entity),rule=clean(data.rule,200),description=clean(data.description,3000),evidence=clean(data.evidence,1500)
     if(kind==='privacidade'||path==='/api/export'){
       const password=db.prepare('SELECT password FROM users WHERE id=?').get(id).password
-      if(!await verifyPassword(data.password,password)||!db.prepare('SELECT 1 FROM sessions WHERE user_id=? AND token=? AND expires>?').get(id,token,Date.now()))fail(403,'Confirme a senha atual.')
+      if(password===socialOnly){
+        const flow=pendingIdentity(db,request,now,token)
+        if(linkedUser(db,flow)?.id!==id||flow.purpose!=='privacy')fail(403,'Confirme novamente sua identidade com o provedor.')
+        consumeIdentity(db,flow,'privacy')
+      }else if(!await verifyPassword(data.password,password)||!db.prepare('SELECT 1 FROM sessions WHERE user_id=? AND token=? AND expires>?').get(id,token,Date.now()))fail(403,'Confirme a senha atual.')
     }
     if(path==='/api/export')return {account:user,settings:settings(db,id),profile:db.prepare('SELECT bio,status,info FROM professionals LEFT JOIN public_profiles USING(user_id) WHERE user_id=?').get(id),
       orders:db.prepare('SELECT id,title,scope,price,days,brief,status,payment,created FROM requests WHERE buyer=? OR seller=?').all(id,id),

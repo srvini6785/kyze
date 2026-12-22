@@ -6,11 +6,12 @@ import {runInNewContext} from 'node:vm'
 test('o catálogo continua navegável e permite repetir uma resposta vazia', async () => {
   const handlers = {}
   const main = {
-    dataset:{}, setAttribute(){}, removeAttribute(){},
+    dataset:{}, setAttribute(){}, removeAttribute(){}, replaceChildren(tree){this.markup=tree.content},
     addEventListener(type, listener){ handlers[type] = listener }
   }
   const element = {dataset:{}, addEventListener(){}}
   const document = {
+    createRange:()=>({createContextualFragment:content=>({content,querySelectorAll:()=>[]})}),
     documentElement:element, querySelectorAll:()=>[],
     querySelector:selector=>selector === '#main' ? main : element
   }
@@ -25,15 +26,15 @@ test('o catálogo continua navegável e permite repetir uma resposta vazia', asy
   const script = await readFile(new URL('../web/app.js', import.meta.url), 'utf8')
   const compatibleScript=script.slice(script.indexOf('\n')+1)
   await runInNewContext(compatibleScript, {document, window:element, location:{hash:'#catalogo'}, fetch, URLSearchParams, AbortController, setTimeout, clearTimeout, enhanceServiceImageEditor:()=>()=>{}, saveServiceImages:async()=>{}})
-  assert.match(main.innerHTML, /Encontre quem/)
-  assert.match(main.innerHTML, /data-action="search"/)
-  assert.match(main.innerHTML, /Design gráfico/)
-  assert.match(main.innerHTML, /Não foi possível carregar os serviços/)
-  assert.doesNotMatch(main.innerHTML, /Unexpected end|primeiros serviços/)
+  assert.match(main.markup, /Encontre quem/)
+  assert.match(main.markup, /data-action="search"/)
+  assert.match(main.markup, /Design gráfico/)
+  assert.match(main.markup, /Não foi possível carregar os serviços/)
+  assert.doesNotMatch(main.markup, /Unexpected end|primeiros serviços/)
 
   available = true
   const retry = {hasAttribute:name=>name === 'data-refresh'}
   await handlers.click({target:{closest:()=>retry}})
-  assert.match(main.innerHTML, /primeiros serviços/)
-  assert.doesNotMatch(main.innerHTML, /Não foi possível carregar/)
+  assert.match(main.markup, /primeiros serviços/)
+  assert.doesNotMatch(main.markup, /Não foi possível carregar/)
 })

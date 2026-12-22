@@ -32,6 +32,7 @@ export function installSchema(db) {
     CREATE INDEX IF NOT EXISTS conversations_seller ON conversations(seller,id);
     CREATE TABLE IF NOT EXISTS service_reviews(service_id INTEGER PRIMARY KEY REFERENCES services, submitted TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE IF NOT EXISTS service_review_state(service_id INTEGER PRIMARY KEY REFERENCES services, professional INTEGER NOT NULL REFERENCES users, state TEXT NOT NULL CHECK(state IN ('pending','published','rejected')), note TEXT NOT NULL DEFAULT '', updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE IF NOT EXISTS media_removals(object_key TEXT PRIMARY KEY,created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS service_images(
       id INTEGER PRIMARY KEY,service_id INTEGER NOT NULL REFERENCES services,
       owner INTEGER NOT NULL REFERENCES users,object_key TEXT NOT NULL UNIQUE,

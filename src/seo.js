@@ -1,4 +1,23 @@
 const encode=s=>String(s).replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]))
+function staticPage(db,path,service,title){
+  const nav='<nav><a href="/">Explorar serviços</a><a href="/sobre">Sobre a Kyze</a><a href="/ajuda">Como funciona</a><a href="/legal">Central jurídica</a></nav>'
+  if(path==='/'){
+    const rows=db.prepare('SELECT id,title FROM public_services ORDER BY id DESC LIMIT 12').all()
+    const links=rows.map(s=>'<li><a href="/servicos/'+encode(s.id)+'">'+encode(s.title)+'</a></li>').join('')
+    return '<section class="orbit-hero"><h1><span class="orbit-type">KYZE</span></h1>'+
+      '<div class="orbit-space"><div class="orbit-core"><img src="/crystal-poster.webp" alt=""></div></div>'+
+      '<div class="orbit-copy"><p>Freelancers de design, vídeo e tecnologia.</p><div class="orbit-actions"><a href="#servicos">Ver serviços</a></div></div></section>'+
+      '<section id="servicos" class="static-page"><h2>Serviços disponíveis</h2>'+
+      (links?'<ul>'+links+'</ul>':'<p>Nenhum serviço publicado no momento.</p>')+nav+'</section>'
+  }
+  const text=service?encode(service.description):({
+    '/sobre':'A Kyze conecta clientes e freelancers para a contratação de serviços digitais.',
+    '/ajuda':'Escolha um serviço, compare preços e prazos e entre na sua conta para conversar com o profissional.',
+    '/legal':'A central jurídica reúne os termos e políticas da Kyze. Ative o JavaScript para consultar as versões completas.'
+  })[path]
+  const byline=service?'<p>'+encode(service.name)+' · R$ '+(service.price/100).toFixed(2).replace('.',',')+'</p>':''
+  return '<article class="static-page"><h1>'+title+'</h1><p>'+text+'</p>'+byline+nav+'</article>'
+}
 export const publicPath=path=>/^\/(?:servicos\/[1-9]\d{0,9}|sitemap\.xml|robots\.txt|sobre|ajuda|legal)?$/.test(path)
 export async function publicPage(db,path,origin,load,staging){
   const plain=(text,type='text/plain',status=200)=>new Response(text,{status,headers:{'Content-Type':type+'; charset=utf-8','Cache-Control':'public, max-age=60',...(staging?{'X-Robots-Tag':'noindex, nofollow'}:{})}})
@@ -19,5 +38,6 @@ export async function publicPage(db,path,origin,load,staging){
     <meta property="og:description" content="${description}"><meta property="og:type" content="website">
     <meta property="og:image" content="${encode(origin)}/simbolo.png">${structured?'<script type="application/ld+json">'+structured+'</script>':''}`)
     .replace(/<meta name="description".*?>/,()=>'<meta name="description" content="'+description+'">')
+    .replace('<!--kyze-public-->',()=>staticPage(db,path,service,title))
   return plain(page,'text/html')
 }

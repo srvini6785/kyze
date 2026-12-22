@@ -7,6 +7,7 @@ const staffPermissions=[
 ]
 
 async function mockKyze(page,claimResult='success'){
+  let failed=false
   const ticket={id:101,subject:'A conversa de teste',status:'Aberto',priority:'normal',created:'2026-12-09 10:00:00',user_id:8,customerId:8,requester:'Cliente E2E',requesterEmail:'cliente@example.test',assignedTo:null,assignedName:null,claimedAt:null,lastActivity:Date.now(),replyCount:1}
   await page.route('**/api/**',async route=>{
     const request=route.request()
@@ -17,6 +18,10 @@ async function mockKyze(page,claimResult='success'){
     if(path==='team/overview')return route.fulfill({json:{role:'moderator',permissions:staffPermissions,counts:null}})
     if(path==='team/queue')return route.fulfill({json:{profiles:[],services:[],tickets:[{...ticket}],ticketCounts:[{status:ticket.status,count:1}],disputes:[]}})
     if(path==='team/operators')return route.fulfill({json:{operators:[]}})
+    if(path==='team/ticket'&&claimResult==='retry'&&!failed){
+      failed=true
+      return route.fulfill({status:503,json:{error:'Indisponível.'}})
+    }
     if(path==='team/ticket')return route.fulfill({json:{...ticket,customer:{id:8,name:'Cliente E2E',email:'cliente@example.test'},assignee:ticket.assignedTo?{id:77,name:'Atendente E2E',claimedAt:ticket.claimedAt}:null,replies:[{id:1,body:'Preciso de ajuda com minha conta.',created:'2026-12-09 10:00:00',author:'Cliente E2E',staff:false}],notes:[],events:[]}})
     if(path==='team/tickets/claim'&&request.method()==='POST'){
       if(claimResult==='conflict')return route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({error:'Este chamado já foi assumido por Ana E2E.',assignedTo:{id:90,name:'Ana E2E'},claimedAt:'2026-12-09 10:05:00'})})
@@ -48,6 +53,27 @@ test('assumir abre a conversa e mantém o painel utilizável de 320 a 1920 px no
     expect(metrics.document, 'overflow horizontal no viewport '+width).toBeLessThanOrEqual(metrics.viewport)
     expect(metrics.body, 'overflow horizontal no body em '+width).toBeLessThanOrEqual(metrics.viewport)
   }
+})
+
+test('nova tentativa de leitura não repete a atribuição após erro temporário',async({page})=>{
+  await mockKyze(page,'retry')
+  let claims=0,reads=0
+  page.on('request',request=>{
+    if(request.url().endsWith('/team/tickets/claim'))claims++
+    if(request.url().endsWith('/team/ticket?id=101'))reads++
+  })
+  await page.goto('/#equipe')
+  if(page.viewportSize().width<=960)await page.getByRole('button',{name:'Alternar menu da equipe'}).click()
+  await page.locator('.team-nav [data-team-view="tickets"]').click()
+  await page.locator('[data-team-claim]').evaluate(button=>{button.click();button.click()})
+  const retry=page.getByRole('button',{name:'Tentar abrir novamente'})
+  await expect(retry).toBeVisible()
+  await expect(page.locator('#notice')).not.toContainText('conversa está aberta')
+  expect(reads).toBe(1)
+  await retry.click()
+  await expect(page.getByLabel('Responder ao cliente')).toBeVisible()
+  expect(reads).toBe(2)
+  expect(claims).toBe(1)
 })
 
 test('conflito de claim informa quem assumiu e devolve resposta visual',async({page})=>{
