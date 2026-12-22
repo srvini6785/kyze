@@ -18,7 +18,7 @@ function staticPage(db,path,service,title){
   const byline=service?'<p>'+encode(service.name)+' · R$ '+(service.price/100).toFixed(2).replace('.',',')+'</p>':''
   return '<article class="static-page"><h1>'+title+'</h1><p>'+text+'</p>'+byline+nav+'</article>'
 }
-export const publicPath=path=>/^\/(?:servicos\/[1-9]\d{0,9}|sitemap\.xml|robots\.txt|sobre|ajuda|legal)?$/.test(path)
+export const publicPath=path=>/^\/(?:@[a-zA-Z0-9_]{3,24}|servicos\/[1-9]\d{0,9}|sitemap\.xml|robots\.txt|sobre|ajuda|legal)?$/.test(path)
 export async function publicPage(db,path,origin,load,staging){
   const plain=(text,type='text/plain',status=200)=>new Response(text,{status,headers:{'Content-Type':type+'; charset=utf-8','Cache-Control':'public, max-age=60',...(staging?{'X-Robots-Tag':'noindex, nofollow'}:{})}})
   if(path==='/robots.txt')return plain('User-agent: *\n'+(staging?'Disallow: /':'Disallow: /api/\nSitemap: '+origin+'/sitemap.xml'))
@@ -27,7 +27,8 @@ export async function publicPage(db,path,origin,load,staging){
     const paths=['/','/sobre','/ajuda','/legal',...services.map(s=>'/servicos/'+s.id)]
     return plain('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+paths.map(p=>'<url><loc>'+encode(origin+p)+'</loc></url>').join('')+'</urlset>','application/xml')
   }
-  const service=path.startsWith('/servicos/')?db.prepare('SELECT s.id,s.title,s.description,s.price,u.name FROM public_services s JOIN users u ON u.id=s.user_id WHERE s.id=?').get(+path.split('/').pop()):null
+  if(path.startsWith('/@'))return plain(await load(),'text/html')
+  const service=path.startsWith('/servicos/')?db.prepare('SELECT s.id,s.title,s.description,s.price,coalesce(i.name,u.name) name FROM public_services s JOIN users u ON u.id=s.user_id LEFT JOIN identities_public i ON i.user_id=u.id WHERE s.id=?').get(+path.split('/').pop()):null
   if(path.startsWith('/servicos/')&&!service)return plain('<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Serviço indisponível · Kyze</title><h1>404 · Serviço indisponível</h1><a href="/">Explorar a Kyze</a></html>','text/html',404)
   const title=encode((service?.title||({'/':'Explorar serviços','/sobre':'Sobre a Kyze','/ajuda':'Central de ajuda','/legal':'Central jurídica'})[path])+' · Kyze')
   const description=encode(service?.description.slice(0,160)||'Compare serviços digitais, conheça profissionais e organize seu projeto na Kyze.')

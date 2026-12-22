@@ -1,6 +1,7 @@
 {
   "name": "kyze-staging",
   "main": "src/worker.js",
+  "images": { "binding": "IMAGES" },
   "compatibility_date": "2025-11-01",
   "compatibility_flags": [
     "nodejs_compat"

@@ -133,3 +133,20 @@ export function sanitizeServiceImage(input){
 export const SERVICE_IMAGE_LIMIT=8*1024*1024
 export const SERVICE_IMAGE_COUNT=6
 export const SERVICE_IMAGE_QUOTA=30*1024*1024
+export async function processImage(input,env){
+  const checked=sanitizeServiceImage(input)
+  if(!env.encodeImage&&!env.IMAGES){
+    if(env.KYZE_ENVIRONMENT==='production'||env.KYZE_ENVIRONMENT==='staging')reject(503,'Processador de imagens indisponível.')
+    return checked
+  }
+  let output
+  try{
+    if(env.encodeImage)output=await env.encodeImage(input)
+    else{
+      const result=await env.IMAGES.input(new Response(input).body).transform({width:2400,height:2400,fit:'scale-down'}).output({format:'image/webp',quality:87})
+      output=new Uint8Array(await result.response().arrayBuffer())
+    }
+  }catch{reject(415,'Não foi possível decodificar a imagem.')}
+  if(output.length>SERVICE_IMAGE_LIMIT)reject(413,'Imagem muito grande.')
+  return sanitizeServiceImage(output)
+}

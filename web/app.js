@@ -369,11 +369,11 @@ function servicePage({service:s,reviews=[],owned,related=[],docs=[],saved}){
     [{name:s.info.packageName||'Básico',price:s.price,days:s.days,revisions:s.info.revisions,scope:''},...tiers].map((p,i)=>
       `<label><input type="radio" name="packageIndex" value="${i}" data-tier="${esc(JSON.stringify(p))}" ${i?'':'checked'}><span><strong>${esc(p.name)} · ${money(p.price)}</strong><small>${esc(packageSummary(p))}</small>${p.scope?'<span>'+esc(p.scope)+'</span>':''}</span></label>`).join('')+'</fieldset>':''
   const gallery=s.images?.length?'<div class="service-gallery" aria-label="Galeria do serviço">'+s.images.map((image,index)=>'<a href="'+esc(image.url)+'" target="_blank" rel="noopener"><img src="'+esc(image.url)+'" alt="'+esc(s.title)+' · imagem '+(index+1)+'" loading="lazy" decoding="async"></a>').join('')+'</div>':''
-  const details='<section class="surface">'+section('Sobre o serviço')+gallery+'<p class="body-copy">'+esc(s.description)+'</p><p class="byline">'+esc(s.name)+' · '+esc(s.category)+'</p>'+scopeInfo(tiers.length?{...s.info,packageName:'',revisions:'',attributes:Object.fromEntries(Object.entries(s.info.attributes||{}).filter(([k])=>k!=='Revisões'))}:s.info)+sellerInfo(s.profile)+reportLink('Anúncio #'+s.id,'Denunciar anúncio')+' · '+reportLink('Profissional #'+s.seller,'Denunciar profissional')+'</section>'
+  const details='<section class="surface">'+section('Sobre o serviço')+gallery+'<p class="body-copy">'+esc(s.description)+'</p><p class="byline">'+sellerLink(s)+' · '+esc(s.category)+'</p>'+scopeInfo(tiers.length?{...s.info,faq:'',packageName:'',revisions:'',attributes:Object.fromEntries(Object.entries(s.info.attributes||{}).filter(([k])=>k!=='Revisões'))}:{...s.info,faq:''})+sellerInfo(s.profile)+reportLink('Anúncio #'+s.id,'Denunciar anúncio')+' · '+reportLink('Profissional #'+s.seller,'Denunciar profissional')+'</section>'
   let action=buttonLink(routeLink('entrar',{next:'servico?id='+s.id}),'Entrar para contratar')
   if(owned)action=buttonLink('#profissional','Gerenciar anúncio')
   else if(user)action=form('orders',choices+hidden('id',s.id)+hidden('price',s.price)+hidden('days',s.days)+hidden('scope',s.description)+hidden('title',s.title)+hidden('revision',s.revision||'')+area('O que você precisa?', 'brief',10,4000)+selectField('Uso de IA','ai',['Permitido','Não utilizar','Consultar antes'],'','Conforme o anúncio')+optional('Condições de sigilo','confidential')+'<p class="muted" data-tier-total aria-live="polite">Total da contratação · '+money(s.price)+' · '+esc(packageSummary({...s,revisions:s.info?.revisions}))+'</p>'+acceptance(docs),'Solicitar contratação')
-  return '<a class="back" href="#catalogo">'+icon('back')+'Catálogo</a><h1>'+esc(s.title)+'</h1><div class="workspace">'+details+'<section class="surface">'+section('<span data-tier-price>'+money(s.price)+'</span>')+'<p>Prazo de entrega: <span data-tier-days>'+s.days+'</span> dia(s) após a confirmação do pagamento.</p>'+(!user||owned?choices:'')+(user&&!owned?'<button class="secondary" data-favorite="'+s.id+'" data-saved="'+!saved+'">'+(saved?'Remover dos favoritos':'Salvar nos favoritos')+'</button>':'')+action+(user&&!owned?'<button class="secondary contact" data-chat="'+s.id+'">'+icon('chat')+'Falar com o profissional</button>':'')+'</section></div>'+section('Avaliações')+(reviews.length?reviews.map(r=>'<article class="surface"><strong>'+r.stars+' / 5</strong><p>'+esc(r.body)+'</p>'+reportLink('Avaliação #'+r.request)+'</article>').join(''):note('Ainda não há avaliações publicadas.'))+(related.length?section('Serviços relacionados')+cards(related):'')
+  return '<a class="back" href="#catalogo">'+icon('back')+'Catálogo</a>'+paidLabel(s)+'<h1>'+esc(s.title)+'</h1><div class="workspace offer">'+details+'<section class="surface contract">'+section('<span data-tier-price>'+money(s.price)+'</span>')+'<p>Prazo de entrega: <span data-tier-days>'+s.days+'</span> dia(s) após a confirmação do pagamento.</p>'+(!user||owned?choices:'')+(user&&!owned?'<button class="secondary" data-favorite="'+s.id+'" data-saved="'+!saved+'">'+(saved?'Remover dos favoritos':'Salvar nos favoritos')+'</button>':'')+action+(user&&!owned?'<button class="secondary contact" data-chat="'+s.id+'">'+icon('chat')+'Falar com o profissional</button>':'')+'</section></div><dialog class="lightbox" aria-label="Galeria ampliada"><button data-dismiss aria-label="Fechar">×</button><img alt=""><div><button data-step="-1">Anterior</button><output></output><button data-step="1">Próxima</button></div></dialog>'+section('Perguntas frequentes')+(s.info?.faq?'<p class="body-copy">'+esc(s.info.faq)+'</p>':'')+'<details class="surface"><summary>Quando começa o prazo?</summary><p>Após a confirmação do pagamento. Confira o prazo do pacote selecionado antes de contratar.</p></details><details class="surface"><summary>O que devo enviar ao profissional?</summary><p>'+esc(s.info?.requirements||'Descreva o objetivo e inclua as referências necessárias para a entrega de '+s.title+'.')+'</p></details>'+section('Avaliações')+(reviews.length?reviews.map(r=>'<article class="surface"><strong>'+r.stars+' / 5</strong><p>'+esc(r.body)+'</p>'+reportLink('Avaliação #'+r.request)+'</article>').join(''):note('Ainda não há avaliações publicadas.'))+(related.length?section('Serviços relacionados')+cards(related):'')
 }
 function recoveryPage(){
   const next=destination('recuperar',locationState().params)
@@ -438,14 +438,17 @@ function orderPage({orders,events,paymentsEnabled,sellerShare,connected,testMode
   const tabs='<nav class="order-tabs" aria-label="Filtrar pedidos">'+[['todos','Todos'],['compras','Minhas compras'],['vendas','Minhas vendas']].map(([value,label])=>'<a href="'+routeLink('pedidos',{tipo:value})+'" '+(value===filter?'aria-current="page"':'')+'>'+label+'</a>').join('')+'</nav>'
   const articles=visible.map(r=>{
     const buyer=r.buyer===user.id
+    const campaign=JSON.parse(r.details||'{}').boost
+    const agreedShare=campaign?.share||sellerShare
     const key=hidden('id',r.id)
     const change=(action,label,description)=>form('order-action',key+hidden('action',action)+(description?area(description,'note',1,4000):hidden('note',label)),label)
     const controls=[]
+    if(!buyer&&campaign)controls.push(note('Venda atribuída ao Boost · campanha '+Number(campaign.campaign)))
     const inWork=r.payment==='paid'&&['revision_requested','in_progress'].includes(r.status)
     const stage=inWork&&r.needs_info?'Aguardando informações':inWork&&buyer&&r.status==='in_progress'?'Aguardando entrega':orderStatus[r.status]
-    if(!buyer && (r.share||sellerShare))controls.push(note('Sua parcela é de '+((r.share||sellerShare)/100).toLocaleString('pt-BR')+'% do valor líquido após as tarifas da Stripe e os impostos incluídos na venda.'))
+    if(!buyer && (r.share||agreedShare))controls.push(note('Sua parcela é de '+((r.share||agreedShare)/100).toLocaleString('pt-BR')+'% do valor líquido após as tarifas da Stripe e os impostos incluídos na venda.'))
     if(r.status==='requested'&&!buyer&&paymentsEnabled&&!connected)controls.push(form('stripe/connect',note('Conecte sua conta e, ao voltar, clique novamente para verificar.'),'Conectar ou verificar Stripe'))
-    if(r.status==='requested'&&!buyer && paymentsEnabled&&connected)controls.push(form('order-action',key+hidden('action','accept')+hidden('note','Condições comerciais aceitas')+hidden('share',sellerShare),'Aceitar solicitação'))
+    if(r.status==='requested'&&!buyer && paymentsEnabled&&connected)controls.push(form('order-action',key+hidden('action','accept')+hidden('note','Condições comerciais aceitas')+hidden('share',agreedShare),'Aceitar solicitação'))
     if(r.status==='requested'&&!buyer && !paymentsEnabled)controls.push(note('Aceite disponível após a configuração da Stripe.'))
     if(['requested','awaiting_payment'].includes(r.status)&&!r.has_checkout)controls.push(change('cancel','Cancelar solicitação','Motivo do cancelamento'))
     if(r.status==='awaiting_payment'&&buyer)controls.push(paymentsEnabled?form('checkout',key,'Pagar com Stripe'):note('O checkout aguarda a configuração da Stripe pela Kyze.'))
@@ -472,8 +475,8 @@ function cards(services) {
   return '<div class="service-grid">'+services.map(s=>{
     const saved=panel?.favorites?.some(f=>f.id===s.id)
     const favorite=user&&panel?'<button class="icon-button" aria-label="'+(saved?'Remover dos favoritos':'Salvar nos favoritos')+'" aria-pressed="'+saved+'" data-favorite="'+s.id+'" data-saved="'+!saved+'">'+icon('heart')+'</button>':''
-    const thumbnail=s.images?.[0]?'<img class="service-card__image" src="'+esc(s.images[0].url)+'" alt="" loading="lazy" decoding="async">':''
-    return '<article class="service-card">'+thumbnail+'<div class="card-top"><span class="pill">'+esc(s.category)+'</span>'+favorite+'</div><h3><a href="/servicos/'+s.id+'">'+esc(s.title)+'</a></h3><p class="body-copy">'+esc(s.description)+'</p><p class="byline">'+esc(s.name)+esc([s.country,s.mode,s.rating?'★ '+Number(s.rating).toFixed(1):''].filter(Boolean).map(v=>' · '+v).join(''))+'</p><div class="price-row"><strong>'+(s.packageCount?'A partir de ':'')+money(s.price)+'</strong><span>'+icon('clock')+s.days+' '+(s.days===1?'dia':'dias')+'</span></div>'+buttonLink('#servico?id='+s.id,'Ver serviço')+(user?'<button class="secondary" data-chat="'+s.id+'">'+icon('chat')+'Conversar</button>':buttonLink('#entrar','Entre para salvar'))+'</article>'
+    const thumbnail=s.images?.[0]?'<img class="service-card__image" src="'+esc(s.images[0].url)+'" alt="" loading="lazy" decoding="async">':'<div class="service-cover" aria-hidden="true"></div>'
+    return '<article class="service-card" data-promo="'+esc(s.proof||'')+'">'+thumbnail+paidLabel(s)+'<div class="card-top"><span class="pill">'+esc(s.category)+'</span>'+favorite+'</div><h3><a href="/servicos/'+s.id+'">'+esc(s.title)+'</a></h3><p class="body-copy">'+esc(s.description)+'</p><p class="byline">'+sellerLink(s)+esc([s.country,s.mode,s.rating?'★ '+Number(s.rating).toFixed(1):'Sem avaliações'].filter(Boolean).map(v=>' · '+v).join(''))+'</p><div class="price-row"><strong>'+'A partir de '+money(s.price)+'</strong><span>'+icon('clock')+s.days+' '+(s.days===1?'dia':'dias')+'</span></div>'+buttonLink('#servico?id='+s.id,'Ver serviço')+(user?'<button class="secondary" data-chat="'+s.id+'">'+icon('chat')+'Conversar</button>':buttonLink('#entrar','Entre para salvar'))+'</article>'
   }).join('')+'</div>'
 }
 const orbitHero = `<section class="orbit-hero" aria-label="Kyze, serviços de freelancers">
@@ -498,22 +501,23 @@ const orbitHero = `<section class="orbit-hero" aria-label="Kyze, serviços de fr
   <small class="orbit-fallback" hidden>Visualização estática</small>
 </section>`
 
-function catalog(cat,params) {
+function catalog(cat,params,route='catalogo') {
+  const discovering=route==='discover'
   const entries = cat.categories || (categories.length ? categories : featured.map(([value])=>value))
   const q=params.get('q')||'', category=params.get('category')||''
   const filters=Object.fromEntries([...params].filter(([k,v])=>v&&(Object.hasOwn(filterNames,k)||k.startsWith('attr.'))))
   facets=cat.facets||[]
-  const url = updates => esc(routeLink('catalogo',{...filters,...updates}))
-  const ordering=[['','Relevância'],['recent','Mais recentes'],['price','Menor preço'],['expensive','Maior preço'],['rating','Melhor avaliação'],['popular','Popularidade'],['fast','Menor prazo']]
+  const url = updates => esc(routeLink(locationState().route==='discover'?'discover':'catalogo',{...filters,...updates}))
+  const ordering=[['','Relevância'],['featured','Em destaque'],['recent','Mais recentes'],['price','Menor preço'],['expensive','Maior preço'],['rating','Melhor avaliação'],['popular','Popularidade'],['fast','Menor prazo']]
   const advanced=filtersUI(filters,ordering,panel?.settings)
   const categoryTile = ([value,label,symbol]) => '<a class="category-tile" href="'+url({category:value})+'" '+(category===value?'aria-current="true"':'')+'>'+icon(symbol)+'<span>'+esc(label)+'</span>'+icon('diagonal')+'</a>'
   const finder = '<form id="catalog-search" class="finder" data-action="search"><label class="query">'+icon('search')+'<input list="suggestions" autocomplete="off" name="q" aria-label="Buscar serviço ou profissional" type="search" maxlength="500" value="'+esc(q)+'" placeholder="Qual serviço você procura?"><datalist id="suggestions">'+searchHistory().map(t=>'<option value="'+esc(t)+'"></option>').join('')+'</datalist></label><div class="category-select"><select aria-label="Categoria" name="category"><option value="">Todas as categorias</option>'+options(category,entries)+'</select></div><button>Buscar '+icon('arrow')+'</button>'+advanced+'</form>'
   const filtered=Object.keys(filters).length>0
   const resultTitle = filtered?'Resultados da busca':'Serviços disponíveis'
-  return (filtered?'<h1 class="results-title">Pesquisar serviços</h1>':orbitHero)+finder+
-    (filtered?'':'<section class="categories">'+section('Explore por categoria','<button class="text-button" data-categories aria-expanded="false" aria-controls="all-categories">Ver todas '+icon('arrow')+'</button>')+
+  return (discovering?'<h1 class="results-title">Discover</h1>':filtered?'<h1 class="results-title">Pesquisar serviços</h1>':orbitHero)+finder+
+    (filtered||discovering?'':'<section class="categories">'+section('Explore por categoria','<button class="text-button" data-categories aria-expanded="false" aria-controls="all-categories">Ver todas '+icon('arrow')+'</button>')+
     '<div class="category-grid">'+featured.filter(([value])=>entries.includes(value)).map(categoryTile).join('')+'</div><div id="all-categories" class="all-categories" hidden>'+entries.map(c=>'<a href="'+url({category:c})+'">'+esc(c)+'</a>').join('')+'</div></section>')+
-    '<section class="listings">'+section(resultTitle+(cat.error?'':' <span class="result-count">'+cat.total+'</span>'),filtered?'<a class="text-button" href="#catalogo">Limpar filtros ×</a>':'')+
+    (discovering?spotlight(cat):'')+'<section class="listings">'+section(resultTitle+(cat.error?'':' <span class="result-count">'+cat.total+'</span>'),filtered?'<a class="text-button" href="#'+route+'">Limpar filtros ×</a>':'')+
     (cat.correction?'<p>Resultados para <a href="'+url({q:cat.correction})+'">'+esc(cat.correction)+'</a></p>':'')+
     (cat.inferred?.language||cat.inferred?.fast?'<p class="muted">'+esc([cat.inferred.language?'Idioma do perfil · '+languageLabel(cat.inferred.language):'',cat.inferred.fast?'Menor prazo primeiro':''].filter(Boolean).join(' · '))+'</p>':'')+
     (filtered?'<div class="chips">'+Object.entries(filters).map(([k,v])=>{
@@ -522,7 +526,7 @@ function catalog(cat,params) {
       return '<a class="pill" aria-label="Remover '+esc(label)+'" href="'+url(Object.fromEntries(remove.map(x=>[x,''])))+'">'+esc(label)+' ×</a>'
     }).join('')+'</div>':'')+
     (cat.error?empty('support','Não foi possível carregar os serviços.',esc(cat.error),'<button data-refresh>Tentar novamente</button>'):cat.services.length?cards(cat.services):filtered?empty('search','Nenhum serviço encontrado','Tente outro termo ou escolha uma categoria diferente.'):empty('bag','O catálogo aguarda os primeiros serviços.','Ofereça seu trabalho na Kyze e prepare seu primeiro anúncio.',buttonLink('#profissional','Oferecer um serviço '+icon('diagonal'))))+
-    '<nav class="pagination" aria-label="Páginas de serviços">'+(cat.page>1?buttonLink(routeLink('catalogo',{...filters,page:cat.page-1}),'Anterior'):'')+(cat.more?buttonLink(routeLink('catalogo',{...filters,page:cat.page+1}),'Próxima página'):'')+'</nav></section>'
+    '<nav class="pagination" aria-label="Páginas de serviços">'+(cat.page>1?buttonLink(routeLink(locationState().route==='discover'?'discover':'catalogo',{...filters,page:cat.page-1}),'Anterior'):'')+(cat.more?buttonLink(routeLink(locationState().route==='discover'?'discover':'catalogo',{...filters,page:cat.page+1}),'Próxima página'):'')+'</nav></section>'
 }
 
 const optional=(label,name,value='',extra='')=>`<label><span class="field-label">${esc(label)}</span><input name="${esc(name)}" value="${esc(value)}" maxlength="180" ${extra}></label>`
@@ -563,10 +567,11 @@ function viewFragment(content){
         const local=/^\/(?![\\/])/.test(value)&&!/[\\\u0000-\u001f]/.test(value)
         const link=name==='href'&&(value.startsWith('#')||/^mailto:[^?&\s]+@[^?&\s]+$/i.test(value))
         const image=name==='src'&&/^data:image\/(?:jpeg|png|webp);base64,/.test(value)
-        if(!local&&!link&&!image)Element.prototype.removeAttribute.call(node,name)
+        const external=node.localName==='a'&&name==='href'&&node.classList.contains('external')&&/^https?:\/\//i.test(value)
+        if(!external&&!local&&!link&&!image)Element.prototype.removeAttribute.call(node,name)
       }
     }
-    if(node.localName==='a'&&node.target==='_blank')node.rel='noopener noreferrer'
+    if(node.localName==='a'&&node.target==='_blank')node.rel='noopener noreferrer nofollow'
   }
   return tree
 }
@@ -669,9 +674,9 @@ function filtersUI(v,ordering,preferred){
     ${selectField('Disponibilidade','availability',avail,v.availability)}${selectField('Perfil','verified',[['sim','Com verificação']],v.verified)}
     ${optional('Área de atuação','area',v.area)}${selectField('Atende no exterior','international',[['sim','Sim']],v.international)}
     <div class="filter-grid dynamic" data-attributes>${dynamicFields(facets,v.category,v)}</div></div>
-    ${preferred?.country?buttonLink(routeLink('catalogo',{...v,market:preferred.country,country:preferred.preference==='nacional'?preferred.country:'',state:preferred.preference==='nacional'?preferred.state:'',region:'',city:'',languages:preferred.languages,international:preferred.preference==='internacional'?'sim':''}),'Usar preferências'):''}
+    ${preferred?.country?buttonLink(routeLink(locationState().route==='discover'?'discover':'catalogo',{...v,market:preferred.country,country:preferred.preference==='nacional'?preferred.country:'',state:preferred.preference==='nacional'?preferred.state:'',region:'',city:'',languages:preferred.languages,international:preferred.preference==='internacional'?'sim':''}),'Usar preferências'):''}
     </div>
-    <div class="actions-row"><a href="${esc(routeLink('catalogo',{q:v.q,category:v.category}))}" data-clear-filters>Limpar filtros</a><button type="submit">Aplicar filtros</button></div>
+    <div class="actions-row"><a href="${esc(routeLink(locationState().route==='discover'?'discover':'catalogo',{q:v.q,category:v.category}))}" data-clear-filters>Limpar filtros</a><button type="submit">Aplicar filtros</button></div>
     </dialog></details>`
 }
 function mountFilters(){
@@ -847,7 +852,7 @@ function professional() {
     const duplicate=form('service-action',hidden('id',s.id)+hidden('action','duplicate'),'Duplicar anúncio')
     if(s.submitted)return note('Em análise. Você verá aqui o resultado da revisão.')+duplicate
     if(s.status==='draft')return (s.reviewState==='rejected'?note('Análise recusada: '+esc(s.reviewNote||'Revise os dados e envie novamente.')):'')+editor(s)+form('submit-service',hidden('id',s.id),'Enviar para publicação')+form('service-action',hidden('id',s.id)+hidden('action','delete'),'Excluir rascunho')+duplicate
-    if(s.status==='published')return '<p>'+esc(s.description)+'</p><div class="two-fields">'+form('service-action',hidden('id',s.id)+hidden('action','pause'),'Pausar anúncio')+duplicate+'</div>'
+    if(s.status==='published')return promotion(s)+'<p>'+esc(s.description)+'</p><div class="two-fields">'+form('service-action',hidden('id',s.id)+hidden('action','pause'),'Pausar anúncio')+duplicate+'</div>'
     if(s.status==='archived')return '<p>'+esc(s.description)+'</p><div class="two-fields">'+form('service-action',hidden('id',s.id)+hidden('action','republish'),'Republicar anúncio')+form('service-action',hidden('id',s.id)+hidden('action','delete'),'Excluir anúncio')+duplicate+'</div>'
     return '<p>'+esc(s.description)+'</p>'
   }
@@ -861,9 +866,10 @@ function inbox(threads,active,history) {
   const conversation=active?section(esc(active.title),'<button class="text-button" data-refresh>Atualizar</button>')+note(esc(active.participant))+(locationState().params.has('before')?buttonLink(routeLink('mensagens',{thread:active.id}),'Voltar às recentes'):'')+(history.more?buttonLink(routeLink('mensagens',{thread:active.id,before:history.messages[0].id}),'Mensagens anteriores'):'')+history.messages.map((m,i)=>(m.created.slice(0,10)!==history.messages[i-1]?.created.slice(0,10)?'<h3 class="day">'+esc(localDate(m.created).split(',')[0])+'</h3>':'')+'<div class="bubble message '+(m.mine?'outgoing':'incoming')+'"><strong>'+(m.mine?'Você':esc(m.name))+'</strong><p>'+esc(m.body)+'</p><small>'+esc(localDate(m.created))+'</small>'+filesUI(m.files)+(m.mine?'':reportLink('Mensagem #'+m.id))+'</div>').join('')+'<small>Evite pagamentos externos e nunca envie senhas. '+legalLink('sigilo','Confidencialidade')+'</small>'+form('messages','<input type="hidden" name="thread" value="'+active.id+'">'+area('Sua mensagem','body',1,4000)+'<label>Imagem opcional · até 500 KB<input type="file" data-file accept="image/png,image/jpeg,image/webp"></label><img hidden class="attachment-preview" alt="Prévia do anexo">','Enviar mensagem'):empty('chat','Selecione uma conversa')
   return back+'<h1>Mensagens</h1>'+(threads.length?'<div class="inbox"><aside class="surface">'+section('Conversas')+'<label>Pesquisar conversas<input type="search" data-filter=".thread"></label>'+links+'</aside><section class="surface">'+conversation+'</section></div>':empty('chat','Você ainda não tem conversas.','Abra um serviço no catálogo para falar com o profissional.',buttonLink('#catalogo','Explorar serviços '+icon('arrow'))))
 }
-const privateRoutes = ['privacidade','avisos','denuncia','governanca','painel','profissional','atendimento','mensagens','pedidos','seguranca','favoritos','equipe']
-const titles = {legal:'Central jurídica',sobre:'Sobre a Kyze',ajuda:'Central de ajuda',privacidade:'Privacidade',avisos:'Notificações',denuncia:'Denunciar',governanca:'Jurídico e governança',erro:'Página não encontrada',pedidos:'Pedidos',servico:'Serviço',seguranca:'Segurança',recuperar:'Recuperar conta',catalogo:'Explorar',entrar:'Entrar',cadastro:'Criar conta',painel:'Minha conta',profissional:'Área profissional',atendimento:'Atendimento',mensagens:'Mensagens',favoritos:'Favoritos',equipe:'Equipe Kyze'}
+const privateRoutes = ['editar-perfil','privacidade','avisos','denuncia','governanca','painel','profissional','atendimento','mensagens','pedidos','seguranca','favoritos','equipe']
+const titles = {discover:'Discover',perfil:'Perfil','editar-perfil':'Editar perfil',legal:'Central jurídica',sobre:'Sobre a Kyze',ajuda:'Central de ajuda',privacidade:'Privacidade',avisos:'Notificações',denuncia:'Denunciar',governanca:'Jurídico e governança',erro:'Página não encontrada',pedidos:'Pedidos',servico:'Serviço',seguranca:'Segurança',recuperar:'Recuperar conta',catalogo:'Explorar',entrar:'Entrar',cadastro:'Criar conta',painel:'Minha conta',profissional:'Área profissional',atendimento:'Atendimento',mensagens:'Mensagens',favoritos:'Favoritos',equipe:'Equipe Kyze'}
 function locationState(){
+  if(!location.hash&&location.pathname?.startsWith('/@'))return {route:'perfil',params:new URLSearchParams(location.search)}
   const [route,query=''] = location.hash.slice(1).split('?')
   return {route:Object.hasOwn(titles,route)?route:route?'erro':'catalogo', params:new URLSearchParams(query)}
 }
@@ -917,6 +923,7 @@ function navigation(route){
     ['painel','grid','Início'],[freelancer?'pedidos?tipo=vendas':'pedidos?tipo=compras','bag',freelancer?'Vendas':'Compras'],['mensagens','chat','Mensagens'],
     ['profissional','design','Profissional'],['catalogo','search','Explorar'],['favoritos','heart','Favoritos'],['seguranca','user','Segurança'],['atendimento','support','Ajuda']
   ]:[['catalogo','search','Explorar'],['profissional','design','Profissional'],['mensagens','chat','Mensagens'],['painel','user','Conta'],['pedidos','bag','Pedidos'],['atendimento','support','Ajuda']]
+  items.splice(1,0,['discover','grid','Discover'])
   dock.hidden=route==='equipe'||!!user?.must_change_password||(!user&&(privateRoutes.includes(route)||['entrar','cadastro','recuperar'].includes(route)))
   document.documentElement.dataset.panel=privateArea&&!dock.hidden?'true':'false'
   closeDock()
@@ -1038,7 +1045,8 @@ async function render({afterLogin=false}={}) {
   main.setAttribute('aria-busy','true')
   document.documentElement.dataset.session='loading'
   try {
-    const publicCatalog = route === 'catalogo'
+    const publicCatalog = ['catalogo','discover'].includes(route)
+    if(route==='discover'&&main.dataset.view!=='discover')main.replaceChildren(viewFragment('<h1>Discover</h1><div class="service-grid" role="status" aria-label="Carregando serviços">'+ '<div class="loading-card"></div>'.repeat(6)+'</div>'))
     const session = api('me').then(me=>{
       if(!Object.hasOwn(me,'user'))throw Error('Não foi possível confirmar sua sessão.')
       if(current===version)updateSession(me.user,me.session)
@@ -1075,7 +1083,16 @@ async function render({afterLogin=false}={}) {
     if(cat?.categories)categories=cat.categories
     let content
     if(user?.must_change_password)content='<section class="surface forced-password"><h1>Crie sua nova senha</h1><p>Para acessar o painel, substitua a senha temporária.</p>'+form('change-password',input('Senha temporária','password','password','autocomplete="current-password"')+input('Nova senha','newPassword','password','minlength="12" maxlength="128" autocomplete="new-password"'),'Salvar e continuar')+'</section>'
-    else if(route==='catalogo') content=catalog(cat,params)
+    else if(publicCatalog)content=catalog(cat,params,route)
+    else if(route==='perfil'){
+      const p=await api('profile?username='+encodeURIComponent(location.pathname.slice(2))+'&page='+encodeURIComponent(params.get('page')||1))
+      if(current!==version)return
+      content=publicProfile(p,params)
+    }else if(route==='editar-perfil'&&user){
+      account=await api('profile')
+      if(current!==version)return
+      content=profileEditor(account)
+    }
     else if(route==='servico'){
       const details=await api('service?id='+encodeURIComponent(params.get('id')||''))
       if(current!==version)return
@@ -1150,7 +1167,16 @@ async function render({afterLogin=false}={}) {
       content=trail+content.slice(back.length)
     }
     if(user?.restricted&&route==='painel')content='<p role="status">Sua conta está com acesso restrito. <a href="#privacidade">Consultar e pedir revisão</a></p>'+content
+    if(route==='painel'&&user&&!user.must_change_password)content=buttonLink('#editar-perfil','Editar perfil público')+content
     const authChanged=mountPage(content)
+    if(route==='editar-perfil'&&user&&!user.must_change_password)mountProfile(account)
+    if(route==='servico'&&main.querySelector)mountGallery()
+    const accent=main.querySelector?.('[data-accent]')
+    if(accent)accent.style.setProperty('--profile-color',accent.dataset.accent)
+    if(!prefersReducedMotion()&&main.querySelectorAll){
+      const items=main.querySelectorAll('.service-card,.profile-tabs,.social article,.listings .chips,.order-card,.ticket-row')
+      Array.from(items).slice(0,12).forEach((item,i)=>item.animate?.([{opacity:0,transform:'translateY(8px)'},{opacity:1,transform:'none'}],{...pageTransition(),delay:Math.min(i,6)*26,fill:'backwards'}))
+    }
     if(main.querySelectorAll)enhancePage(route,params,current)
     if(route==='equipe')filterTeamQueue()
     const themeTarget=main.querySelector?.('.team-header__actions, .auth-tools')||document.querySelector('.head-actions')
@@ -1158,14 +1184,15 @@ async function render({afterLogin=false}={}) {
     document.documentElement.dataset.teamAdmin=String(route==='equipe'&&Boolean(main.querySelector('.team-admin')))
     const cleanupSelects=enhanceSelects(main)
     const cleanupFilters=mountFilters()
-    cleanupControls=()=>{cleanupSelects();cleanupFilters()}
+    const cleanBoost=mountPromotions()
+    cleanupControls=()=>{cleanupSelects();cleanupFilters();cleanBoost()}
     cleanupImages=enhanceServiceImageEditor(main,announce)
     if(authChanged&&!prefersReducedMotion()){
       const direction=route==='cadastro'?1:-1
       for(const el of main.querySelectorAll('.auth-form,.auth-copy')){
         el.animate([{opacity:.45,transform:'translateX('+direction*8+'px)'},{opacity:1,transform:'none'}],pageTransition())
       }
-    }else if(previousView&&previousView!==route&&!prefersReducedMotion()){
+    }else if(previousView&&(previousView!==route||publicCatalog||route==='perfil')&&!prefersReducedMotion()){
       const target=main.querySelector?.('.auth-form')||main
       target.animate?.([{opacity:.6,transform:'translateY(8px)'},{opacity:1,transform:'translateY(0)'}],pageTransition())
     }
@@ -1228,7 +1255,7 @@ main.addEventListener('submit',async event=>{
   if(action==='browse'){location.hash=routeLink(data.route,{...data,route:''});return}
   if(action==='search'){
     if(data.q.trim()&&recalled('history')==='on')remember('queries',JSON.stringify([...new Set([data.q.trim(),...searchHistory()])].slice(0,8)))
-    const next=routeLink('catalogo',{...data,q:data.q.trim()})
+    const next=routeLink(locationState().route==='discover'?'discover':'catalogo',{...data,q:data.q.trim()})
     formEl.querySelector('dialog[open]')?.close('apply')
     if(next===location.hash)await render()
     else location.hash=next
@@ -1240,6 +1267,21 @@ main.addEventListener('submit',async event=>{
   formEl.setAttribute('aria-busy','true')
   announce('Processando…')
   try{
+    if(action==='boost'){
+      for(const k of ['id','campaign','share','base','days','duration'])if(k in data)data[k]=Number(data[k])
+      if(data.action==='start')data.accepted=formEl.elements.accepted.checked
+      await api('boost',data)
+      await render()
+      announce(data.action==='start'?'Destaque ativado.':'Destaque cancelado.')
+      return
+    }
+    if(action==='profile'){
+      if(formEl.querySelector('[data-busy]'))throw Error('Aguarde o recorte das imagens.')
+      const result=await api('profile',profileValues(formEl))
+      for(const [kind,url] of Object.entries(formEl.uploads))await api('attachments',{kind,target:user.id,image:url.split(',')[1]})
+      location.assign('/@'+result.username)
+      return
+    }
     if(action==='team/refund'&&!window.confirm('Solicitar reembolso de '+money(+data.amount)+' no pedido #'+data.id+'?'))return
     if(['team/legal','team/measures'].includes(action)&&!window.confirm('Confirmar esta alteração de governança?'))return
     if(action==='team/measures'&&data.until)data.until=new Date(data.until).toISOString()
@@ -1506,3 +1548,169 @@ window.addEventListener('hashchange',async event=>{
   window.scrollTo(0,0)
 })
 render()
+
+function paidLabel(s){return s.featured===1?'<span class="pill">Patrocinado</span>':''}
+function sellerLink(s){
+  if(!s.username)return esc(s.name)
+  return '<a class="seller-link" href="/@'+esc(s.username)+'">'+(s.avatar?'<img alt="" src="/api/attachments?id='+Number(s.avatar)+'">':'<b>'+esc(s.name.slice(0,1))+'</b>')+esc(s.name)+'</a>'
+}
+function profileHead(p){
+  return '<header class="identity">'+pictures(p.pictures)+'<h1>'+esc(p.name)+'</h1><p>@'+esc(p.username)+'</p><p class="body-copy">'+esc(p.bio)+'</p><p>'+esc([p.showLocation&&p.location,p.joined&&"Desde "+new Date(p.joined).toLocaleDateString("pt-BR")].filter(Boolean).join(' · '))+'</p>'+
+    (p.showLinks&&p.links?p.links.split('\n').filter(url=>/^https?:\/\//i.test(url)&&URL.canParse(url)).map(url=>'<a class="external" target="_blank" rel="noopener noreferrer nofollow" href="'+esc(url)+'">'+esc(new URL(url).hostname)+' ↗</a>').join(' '):'')+'</header>'
+}
+function publicProfile(p,params){
+  const tab=params.get('aba')||'servicos'
+  const tabs=[['servicos','Serviços · '+p.total],['avaliacoes','Avaliações · '+p.count],['sobre','Sobre']]
+  const base='/@'+p.username
+  const to=n=>base+'?page='+n
+  return '<section class="social" data-accent="'+esc(p.accent)+'">'+profileHead(p)+
+    (p.sales!=null?'<p>'+p.sales+' vendas concluídas</p>':'')+
+    '<nav class="profile-tabs">'+tabs.map(([key,label])=>'<a href="'+base+'?aba='+key+'" '+(tab===key?'aria-current="page"':'')+'>'+label+'</a>').join('')+'</nav>'+
+    (tab==='avaliacoes'?p.reviews.map(r=>'<article class="surface"><strong>'+r.stars+' / 5 · '+esc(r.title)+'</strong><p>'+esc(r.body)+'</p></article>').join('')||note('Ainda não há avaliações.'):
+    tab==='sobre'?'<article class="surface"><h2>Sobre '+esc(p.name)+'</h2><p class="body-copy">'+esc(p.bio||'Sem apresentação.')+'</p></article>':
+    (p.total?cards(p.services):note('Nenhum serviço publicado.'))+(p.page>1?buttonLink(to(p.page-1),'Anterior'):'')+(p.page*24<p.total?buttonLink(to(p.page+1),'Próxima página'):''))+'</section>'
+}
+function profileEditor(p){
+  const controls=[['showPictures','Exibir foto e capa'],['showLocation','Exibir localização'],['showSales','Exibir vendas'],['showJoined','Exibir data de entrada'],['showLinks','Exibir links']]
+  const media=[['foto','Foto'],['capa','Capa']].map(([kind,label])=>'<fieldset data-crop="'+kind+'"><legend>'+label+'</legend><input type="file" aria-label="'+label+'" accept="image/jpeg,image/png,image/webp"><div hidden>'+['Zoom','Horizontal','Vertical'].map((title,i)=>'<label>'+title+'<input type="range" min="'+(i?0:100)+'" max="'+(i?100:300)+'" value="'+(i?50:100)+'"></label>').join('')+'</div></fieldset>').join('')
+  return back+'<h1>Editar perfil</h1><div class="profile-edit">'+form('profile',
+    input('Nome de exibição','name','text','maxlength="60" value="'+esc(p.name)+'"')+
+    input('@usuário','username','text','maxlength="24" pattern="[A-Za-z0-9_]{3,24}" value="'+esc(p.username)+'"')+
+    '<label>Bio <output></output><textarea name="bio" maxlength="400">'+esc(p.bio)+'</textarea></label>'+
+    optional('Localização','location',p.location)+'<label>Links · um por linha, até três<textarea maxlength="900" name="links">'+esc(p.links)+'</textarea></label>'+
+    input('Cor de destaque','accent','color','value="'+esc(p.accent)+'"')+media+controls.map(([key,label])=>check(label,key,p[key])).join(''),'Salvar perfil')+
+    '<aside class="social"><h2>Prévia pública</h2><div data-preview></div></aside></div>'
+}
+function profileValues(el){
+  const values=Object.fromEntries(new FormData(el))
+  for(const box of el.querySelectorAll('[type=checkbox]'))values[box.name]=box.checked
+  return values
+}
+function mountProfile(p){
+  const el=main.querySelector('[data-action=profile]')
+  const preview=main.querySelector('[data-preview]')
+  const sources={},uploads={}
+  const update=()=>{
+    const v=profileValues(el)
+    el.querySelector('output').textContent=v.bio.length+' / 400'
+    preview.style.setProperty('--profile-color',v.accent)
+    preview.replaceChildren(viewFragment(profileHead({...v,pictures:v.showPictures?p.pictures:[]})))
+    for(const [kind,url] of Object.entries(uploads)){
+      const img=new Image()
+      img.alt=kind
+      img.className='profile-'+kind
+      img.src=url
+      preview.querySelector('.'+img.className)?.remove()
+      preview.querySelector('header').prepend(img)
+      if(!v.showPictures)img.hidden=true
+    }
+  }
+  el.uploads=uploads
+  el.oninput=update
+  for(const group of el.querySelectorAll('[data-crop]')){
+    const kind=group.dataset.crop,file=group.querySelector('input')
+    const redraw=()=>{
+      const image=sources[kind]
+      if(!image)return
+      const [zoom,x,y]=Array.from(group.querySelectorAll('[type=range]'),i=>+i.value/100)
+      const canvas=document.createElement('canvas')
+      canvas.width=kind==='foto'?400:1200
+      canvas.height=400
+      const scale=Math.max(canvas.width/image.width,canvas.height/image.height)*zoom
+      const w=image.width*scale,h=image.height*scale
+      canvas.getContext('2d').drawImage(image,(canvas.width-w)*x,(canvas.height-h)*y,w,h)
+      uploads[kind]=canvas.toDataURL('image/webp',.84)
+      update()
+    }
+    group.querySelector('div').oninput=redraw
+    file.onchange=async()=>{
+      const f=file.files[0]
+      delete sources[kind];delete uploads[kind];update()
+      if(!f)return
+      const submit=el.querySelector('[type=submit]')
+      group.dataset.busy='true'
+      submit.disabled=true
+      try{
+        if(f.size>8388608||!/^image\/(jpeg|png|webp)$/.test(f.type))throw Error()
+        const bitmap=await createImageBitmap(f)
+        if(file.files[0]!==f)return
+        sources[kind]=bitmap
+        group.querySelector('div').hidden=false
+        redraw()
+      }catch{file.value='';announce('Escolha JPEG, PNG ou WebP de até 8 MB.')}
+      finally{delete group.dataset.busy;submit.disabled=!!el.querySelector('[data-busy]')}
+    }
+  }
+  update()
+}
+function mountGallery(){
+  const gallery=main.querySelector('.service-gallery')
+  if(!gallery)return
+  const links=[...gallery.querySelectorAll('a')]
+  const dialog=main.querySelector('.lightbox'),img=dialog.querySelector('img')
+  let index=0
+  const show=i=>{
+    index=(i+links.length)%links.length
+    img.src=links[index].href
+    img.alt=links[index].querySelector('img').alt
+    dialog.querySelector('output').textContent=(index+1)+' / '+links.length
+    if(!prefersReducedMotion())img.animate([{opacity:.4,transform:'scale(.985)'},{opacity:1,transform:'none'}],pageTransition())
+  }
+  links.forEach((link,i)=>link.onclick=e=>{e.preventDefault();show(i);dialog.showModal()})
+  dialog.onclick=e=>{
+    if(e.target===dialog||e.target.closest('[data-dismiss]'))dialog.close()
+    const step=e.target.closest('[data-step]')
+    if(step)show(index+Number(step.dataset.step))
+  }
+  dialog.onkeydown=e=>{if(e.key==='ArrowLeft')show(index-1);if(e.key==='ArrowRight')show(index+1)}
+}
+function promotion(s){
+  const active=panel.campaigns?.find(c=>c.service===s.id)
+  if(active)return '<section class="campaign"><h3>Patrocinado · '+(active.plan==='premium'?'Boost Premium':'Boost')+'</h3><p>Até '+esc(new Date(active.ends).toLocaleString('pt-BR'))+' · Comissão de '+((10000-active.share)/100)+'%</p>'+form('boost',hidden('id',s.id)+hidden('action','cancel')+hidden('campaign',active.id),'Cancelar destaque')+'</section>'
+  if(!panel.boostPlans?.length)return ''
+  return '<details class="campaign"><summary>Promover anúncio</summary>'+
+    panel.boostPlans.map(p=>'<h3>'+(p.plan==='premium'?'Boost Premium':'Boost')+'</h3>'+
+    '<p>Comissão padrão de '+((10000-p.base)/100)+'%. Nas vendas atribuídas, '+((10000-p.share)/100)+'%. Sobre o preço inicial, você receberia até '+money(Math.floor(s.price*p.share/10000))+' antes do desconto de tarifas e impostos.</p>'+
+    '<p>Vale o último clique patrocinado de um comprador identificado em até '+p.days+' dias. O pedido deve ser criado durante a campanha. Cancele quando quiser. Pedidos já feitos mantêm as condições. Sem garantia de vendas.</p>'+
+    form('boost',hidden('id',s.id)+hidden('action','start')+Object.entries(p).map(([k,v])=>hidden(k,v)).join('')+
+    selectField('Duração em dias','duration',['1','7','14','30'],'7',null)+
+    '<label class="check"><input required type="checkbox" name="accepted"> Li e aceito as condições desta campanha.</label>','Ativar destaque')).join('')+'</details>'
+}
+function spotlight(cat){
+  const promoted=cat.services?.filter(s=>s.featured===1)||[]
+  if(!promoted.length||cat.page>1)return ''
+  return '<section class="spotlight"><h2>Em destaque</h2><div class="spot-track" tabindex="0" aria-label="Serviços patrocinados">'+promoted.map(s=>
+    '<a href="#servico?id='+s.id+'" data-promo="'+esc(s.proof||'')+'"><img src="'+esc(s.images?.[0]?.url||'/crystal-poster.webp')+'" alt="" loading="lazy"><span>Patrocinado · <time data-ends="'+s.ends+'">'+esc(new Date(s.ends).toLocaleDateString('pt-BR'))+'</time></span><strong>'+esc(s.title)+'</strong>'+money(s.price)+'</a>').join('')+'</div></section>'
+}
+function mountPromotions(){
+  for(const item of main.querySelectorAll?.('[data-promo]')||[])if(item.dataset?.promo)item.addEventListener('click',promotedClick)
+  const times=main.querySelectorAll?.('[data-ends]')
+  if(!times?.length)return ()=>{}
+  let timer
+  function tick(){
+    let nearest=Infinity
+    for(const item of times){
+      const ms=Number(item.dataset.ends)-Date.now()
+      nearest=Math.min(nearest,ms)
+      const minutes=Math.max(1,Math.ceil(ms/60000))
+      item.textContent=ms<=0?'Encerrado':minutes>=1440?Math.floor(minutes/1440)+' d '+Math.floor(minutes%1440/60)+' h':Math.floor(minutes/60)+' h '+minutes%60+' min'
+    }
+    if(nearest<=0){
+      if(!main.querySelector('dialog[open]')&&document.visibilityState==='visible'){render();return}
+    }
+    timer=setTimeout(tick,nearest>0?Math.min(60000,nearest+200):5000)
+  }
+  tick()
+  return ()=>clearTimeout(timer)
+}
+
+async function promotedClick(event){
+  const link=event.target.closest?.('a')
+  const proof=link?.closest('[data-promo]')?.dataset.promo
+  if(!proof||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||event.button!==0)return
+  if(!/^(?:#servico\?id=|\/servicos\/)\d+$/.test(link.getAttribute('href')))return
+  event.preventDefault()
+  const current=version
+  await api('boost',{action:'click',proof}).catch(()=>null)
+  if(current===version)location.assign(link.href)
+}

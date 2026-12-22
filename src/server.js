@@ -31,7 +31,10 @@ const assets = new Map([
 export function app(file=process.env.DATABASE_FILE||'data/kyze.sqlite') {
   const db = openStore(file)
   installSearch(db)
-  const environment={...process.env,MEDIA:localMedia(db)}
+  const environment={...process.env,MEDIA:localMedia(db),async encodeImage(bytes){
+    const {default:sharp}=await import('sharp')
+    return sharp(bytes,{limitInputPixels:20000000,failOn:'error'}).rotate().resize({width:2400,height:2400,fit:'inside',withoutEnlargement:true}).webp({quality:87}).toBuffer()
+  }}
   const server = http.createServer(async (req,res) => {
     res.setHeader('X-Content-Type-Options','nosniff')
     res.setHeader('X-Frame-Options','DENY')

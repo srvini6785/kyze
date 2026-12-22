@@ -8,8 +8,10 @@ import { createHash, randomBytes } from 'node:crypto'
 import {passwordHash,verifyPassword,invalidate,recordChange,remoteReset} from './recovery.js'
 import { Buffer } from 'node:buffer'
 import { handleTeamApi, allowAttachment } from './team.js'
-import { sanitizeServiceImage,SERVICE_IMAGE_LIMIT,SERVICE_IMAGE_COUNT,SERVICE_IMAGE_QUOTA } from './images.js'
+import {profile as readProfile,saveProfile,decorateServices} from './profiles.js'
+import { processImage,SERVICE_IMAGE_LIMIT,SERVICE_IMAGE_COUNT,SERVICE_IMAGE_QUOTA } from './images.js'
 import { searchCatalog } from './catalog.js'
+import {manageBoost,offers,impressions} from './boost.js'
 import { listRequests, createRequest, changeRequest, rateRequest, transaction } from './requests.js'
 import { stripeConfig, connect, checkout, webhook } from './stripe.js'
 
@@ -17,6 +19,7 @@ const digest = value => createHash('sha256').update(value).digest('hex')
 const fail = (status, message) => { throw Object.assign(new Error(message), {status}) }
 const field = (data,key,min,max) => {
   const value = typeof data[key] === 'string' ? data[key].trim() : ''
+  if(['name','title','description','bio'].includes(key)&&/[^\p{L}\p{N}\p{M}\p{P}\p{S}\p{Zs}\r\n\t]|[<>]/u.test(value))fail(400,'Use texto simples.')
   if (value.length < min || value.length > max) fail(400,'Confira o campo '+key+'.')
   return value
 }
@@ -69,7 +72,7 @@ const integer = (value,max) => {
   if (!Number.isSafeInteger(value) || value < 1 || value > max) fail(400,'Valor fora do intervalo.')
   return value
 }
-const catalog = `SELECT s.id,s.title,s.description,s.category,s.price,s.days,u.name,s.user_id AS seller FROM public_services s JOIN professionals p ON p.user_id=s.user_id JOIN users u ON u.id=s.user_id WHERE s.status='published' AND p.status='approved'`
+const catalog = `SELECT s.id,s.title,s.description,s.category,s.price,s.days,u.name,s.user_id AS seller,exposure.service_id IS NOT NULL featured FROM public_services s LEFT JOIN active_service_exposure exposure ON exposure.service_id=s.id JOIN professionals p ON p.user_id=s.user_id JOIN users u ON u.id=s.user_id WHERE s.status='published' AND p.status='approved'`
 
 export async function handleApi(request, db, origin, client, env=process.env) {
   const url = new URL(request.url)
@@ -170,7 +173,18 @@ export async function handleApi(request, db, origin, client, env=process.env) {
       if(flow)db.prepare('DELETE FROM oauth_pending WHERE state=?').run(flow.state)
       return json({ok:true})
     }
-    if(path==='/api/attachments'&&['GET','POST'].includes(method))return await attachments({db,user,data,method,url,headers,now,json,allow:row=>allowAttachment(db,request,user,token,now,row)})
+    const decorate=rows=>decorateServices(db,rows,imageGroups)
+    if(method==='GET'&&['/api/catalog','/api/profile','/api/service'].includes(path))rateLimit(db,'browse',client,now,600)
+    if(path==='/api/profile'){
+      if(method==='GET')return json(readProfile(db,user,url.searchParams.get('username'),decorate,url.searchParams.get('page')))
+      if(method==='POST'){
+        if(!user)fail(401,'Entre na sua conta.')
+        rateLimit(db,'profile',user.id,now,20)
+        return json(saveProfile(db,user.id,data))
+      }
+    }
+    if(method==='POST'&&path==='/api/attachments'&&user)rateLimit(db,'attachment',user.id,now,30)
+    if(path==='/api/attachments'&&['GET','POST'].includes(method))return await attachments({env,db,user,data,method,url,headers,now,json,allow:row=>allowAttachment(db,request,user,token,now,row)})
     if(user&&['privacy','case-response','export','preferences','notices','session-revoke','reopen','cases','accept','order-note'].includes(path.slice(5))&&path.startsWith('/api/')){
       const response=await accountApi({db,user,token,request,method,path,data,env,now,url,rate:(k,n)=>rateLimit(db,k,client,now,n)})
       if(response)return json(response)
@@ -203,17 +217,16 @@ export async function handleApi(request, db, origin, client, env=process.env) {
       if(!service)fail(404,'Serviço indisponível.')
       const reviews=db.prepare("SELECT request,stars,body FROM public_ratings WHERE service=? ORDER BY created DESC LIMIT 50").all(service.id)
       const details=db.prepare("SELECT info FROM listing_details WHERE service=?").get(service.id)?.info
-      const profile=db.prepare('SELECT bio,info FROM professionals LEFT JOIN public_profiles USING(user_id) WHERE user_id=?').get(service.seller)
-      const pictures=db.prepare("SELECT id,kind FROM attachments WHERE target=? AND kind IN ('foto','capa')").all(service.seller)
+      const profile=db.prepare("SELECT coalesce(json_extract(i.info,'$.bio'),p.bio) bio,CASE WHEN json_extract(i.info,'$.showLocation')=0 THEN json_remove(pp.info,'$.city','$.state','$.region','$.country') ELSE pp.info END info FROM professionals p LEFT JOIN public_profiles pp USING(user_id) LEFT JOIN identities_public i USING(user_id) WHERE p.user_id=?").get(service.seller)
+      const pictures=db.prepare("SELECT id,kind FROM attachments WHERE target=? AND kind IN ('foto','capa') AND NOT EXISTS(SELECT 1 FROM identities_public i WHERE i.user_id=attachments.target AND json_extract(i.info,'$.showPictures')=0)").all(service.seller)
       const related=db.prepare(catalog+' AND s.category=? AND s.id<>? ORDER BY s.id DESC LIMIT 3').all(service.category,service.id)
       const owned=Boolean(user && db.prepare('SELECT 1 FROM services WHERE id=? AND user_id=?').get(service.id,user.id))
-      const images=imageGroups(db,[service.id]).get(service.id)||[]
-      return json({service:{...service,images,info:JSON.parse(details||'{}'),revision:details?digest(details):'',profile:{bio:profile.bio,...JSON.parse(profile.info||'{}'),pictures}},reviews,owned,related,docs:manifest(db,'pedido'),saved:!!(user&&db.prepare('SELECT 1 FROM favorites WHERE user_id=? AND service_id=?').get(user.id,service.id))})
+      const [listing,...others]=decorate([service,...related])
+      return json({service:{...listing,info:JSON.parse(details||'{}'),revision:details?digest(details):'',profile:{bio:profile.bio,...JSON.parse(profile.info||'{}'),pictures}},reviews,owned,related:others,docs:manifest(db,'pedido'),saved:!!(user&&db.prepare('SELECT 1 FROM favorites WHERE user_id=? AND service_id=?').get(user.id,service.id))})
     }
     if (method==='GET' && path==='/api/catalog') {
       const result=searchCatalog(db,url.searchParams)
-      const images=imageGroups(db,result.services.map(service=>service.id))
-      return json({categories:result.facets.map(c=>c.name),...result,services:result.services.map(service=>({...service,images:images.get(service.id)||[]}))})
+      return json({categories:result.facets.map(c=>c.name),...result,services:impressions(db,decorate(result.services),user,now)})
     }
     function openSession(account){
       const raw=randomBytes(32).toString('hex')
@@ -306,6 +319,11 @@ export async function handleApi(request, db, origin, client, env=process.env) {
     }
     if(!user) fail(401,'Entre na sua conta.')
     const id=user.id
+    if(method==='POST'&&path==='/api/boost'){
+      onlyKeys(data,data.action==='click'?['action','proof']:data.action==='cancel'?['action','id','campaign']:['action','id','plan','duration','accepted','share','base','days','mode'])
+      rateLimit(db,data.action==='click'?'boost-click':'boost-change',id,now,data.action==='click'?100:24)
+      return json(transaction(db,()=>manageBoost(db,id,data,now,offers(env,stripeConfig(env)))))
+    }
     if(method==='GET' && path==='/api/favorite-ids'){
       return json({settings:JSON.parse(db.prepare('SELECT info FROM preferences WHERE user_id=?').get(id)?.info||'{}'),favorites:db.prepare('SELECT service_id AS id FROM favorites WHERE user_id=?').all(id)})
     }
@@ -390,7 +408,7 @@ export async function handleApi(request, db, origin, client, env=process.env) {
     }
     if(method==='POST' && path==='/api/orders'){
       checkUpdates(db,id,'cadastro')
-      return json(createRequest(db,id,integer(data.id,2147483647),field(data,'brief',10,4000),data.price,data.days,data.scope,data.title,{share:stripeConfig(env).share,revision:data.revision,packageIndex:data.packageIndex,ai:clean(data.ai),confidential:clean(data.confidential,400),accept:()=>accept(db,env,id,'pedido',data.signature)}),201)
+      return json(createRequest(db,id,integer(data.id,2147483647),field(data,'brief',10,4000),data.price,data.days,data.scope,data.title,{share:stripeConfig(env).share,mode:stripeConfig(env).mode,revision:data.revision,packageIndex:data.packageIndex,ai:clean(data.ai),confidential:clean(data.confidential,400),accept:()=>accept(db,env,id,'pedido',data.signature)}),201)
     }
     if(method==='POST' && path==='/api/order-action')return json(changeRequest(db,id,integer(data.id,2147483647),field(data,'action',1,20),field(data,'note',1,4000),data.share,stripeConfig(env)))
     if(method==='POST' && path==='/api/rate')return json(rateRequest(db,id,integer(data.id,2147483647),integer(data.stars,5),field(data,'body',3,2000)))
@@ -466,6 +484,8 @@ export async function handleApi(request, db, origin, client, env=process.env) {
       if(view==='all'||view==='profissional'){
         const services=db.prepare('SELECT s.*,(SELECT info FROM listing_details WHERE service=s.id) details,v.submitted,r.state AS reviewState,r.note AS reviewNote FROM services s LEFT JOIN service_reviews v ON v.service_id=s.id LEFT JOIN service_review_state r ON r.service_id=s.id WHERE s.user_id=? ORDER BY s.id DESC').all(id)
         const images=imageGroups(db,services.map(service=>service.id))
+        panel.boostPlans=offers(env,stripeConfig(env))
+        panel.campaigns=db.prepare('SELECT id,service,plan,ends,share FROM service_boost WHERE seller=? AND cancelled IS NULL AND ends>?').all(id,now)
         panel.services=services.map(service=>({...service,info:JSON.parse(service.details||'{}'),images:images.get(service.id)||[]}))
       }
       if(view==='all'||view==='painel'){
@@ -478,6 +498,7 @@ export async function handleApi(request, db, origin, client, env=process.env) {
       return json(panel)
     }
     if(method==='POST' && path==='/api/professional') {
+      rateLimit(db,'profile',id,now,20)
       const bio=field(data,'bio',20,2000)
       checkUpdates(db,id,'cadastro')
       transaction(db,()=>{
@@ -499,7 +520,8 @@ export async function handleApi(request, db, origin, client, env=process.env) {
       const service=formId('serviceId'),replaceId=uploadForm.has('replaceId')?formId('replaceId'):null
       const file=uploadForm.get('file')
       if(!file||typeof file.arrayBuffer!=='function'||!Number.isSafeInteger(file.size)||file.size<1||file.size>SERVICE_IMAGE_LIMIT)fail(413,'Cada imagem deve ter até 8 MB.')
-      const sanitized=sanitizeServiceImage(new Uint8Array(await file.arrayBuffer()))
+      if(!db.prepare("SELECT 1 FROM services WHERE id=? AND user_id=? AND status='draft'").get(service,id))fail(404,'Rascunho indisponível para receber imagens.')
+      const sanitized=await processImage(new Uint8Array(await file.arrayBuffer()),env)
       const key='services/'+service+'/'+randomBytes(24).toString('hex')+'.'+sanitized.extension
       let position=0,previous=null
       const reservation=transaction(db,()=>{
@@ -702,6 +724,7 @@ export async function handleApi(request, db, origin, client, env=process.env) {
     fail(404,'Recurso indisponível.')
   } catch(error) {
     if(!error.status||error.status>=500||path==='/api/stripe/webhook')console.error(JSON.stringify({requestId,event:path==='/api/stripe/webhook'?'webhook.failure':'request.failure',status:error.status||500,method}))
-    return json({error:error.status?error.message:'Erro interno.'},error.status||500)
+    if([401,403,429].includes(error.status))console.warn(JSON.stringify({requestId,event:'access.denied',status:error.status,method,resource:path.split('/')[2]?.slice(0,40)}))
+    return json({error:error.status&&error.status<500?error.message:'Erro interno.'},error.status||500)
   }
 }

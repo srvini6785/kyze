@@ -369,7 +369,7 @@ export async function handleTeamApi({request,method,path,data,db,user,authToken,
     const meta=db.prepare('SELECT category FROM ticket_meta WHERE ticket=?').get(ticket)
     const files=db.prepare("SELECT id FROM attachments WHERE kind='chamado' AND target=?").all(ticket)
     const related=elevatedTicketRoles.has(staff.role)?db.prepare('SELECT id,subject,status FROM tickets WHERE user_id=? AND id<>? ORDER BY id DESC LIMIT 5').all(row.customerId,ticket):[]
-    return {body:{...row,category:meta?.category,files,related,customer:{id:row.customerId,name:row.customerName,email:row.customerEmail},assignee:row.assignedTo?{id:Number(row.assignedTo),name:row.assignedName,claimedAt:row.claimedAt}:null,replies,notes,events}}
+    return {body:{...row,assignedToMe:String(row.assignedTo)===String(user.id),category:meta?.category,files,related,customer:{id:row.customerId,name:row.customerName,email:row.customerEmail},assignee:row.assignedTo?{id:Number(row.assignedTo),name:row.assignedName,claimedAt:row.claimedAt}:null,replies,notes,events}}
   }
   if(method==='GET'&&route==='categories'){
     if(!hasPermission(staff,'admin.categories.manage'))fail(403,'Você não tem permissão para gerenciar categorias.')

@@ -4,7 +4,7 @@ import {consumeIdentity,linkedUser,pendingIdentity,socialOnly} from './identity.
 import {accept,fail,manifest,hash,renewalDue} from './governance.js'
 import {clean,profileData} from './discovery.js'
 import {transaction} from './requests.js'
-import {sanitizeServiceImage} from './images.js'
+import {processImage} from './images.js'
 import {Buffer} from 'node:buffer'
 
 const settings=(db,id)=>JSON.parse(db.prepare('SELECT info FROM preferences WHERE user_id=?').get(id)?.info||'{}')
@@ -20,14 +20,14 @@ export function dashboardData(db,id){
 }
 function access(db,user,kind,target,write){
   const id=user?.id||0
-  if(['foto','capa'].includes(kind))return write?target===id:target===id||db.prepare("SELECT 1 FROM professionals WHERE user_id=? AND status='approved'").get(target)&&!restricted(db,target)
+  if(['foto','capa'].includes(kind))return write?target===id:target===id||db.prepare("SELECT 1 FROM users u LEFT JOIN professionals p ON p.user_id=u.id LEFT JOIN identities_public i ON i.user_id=u.id WHERE u.id=? AND (p.status='approved' OR i.user_id IS NOT NULL) AND coalesce(json_extract(i.info,'$.showPictures'),1)").get(target)&&!restricted(db,target)
   if(!id)return false
   if(kind==='mensagem')return db.prepare('SELECT 1 FROM messages m JOIN conversations c ON c.id=m.conversation WHERE m.id=? AND ? IN (c.buyer,c.seller) AND (m.sender=? OR ?=0)').get(target,id,id,+write)
   if(kind==='pedido')return db.prepare('SELECT 1 FROM requests WHERE id=? AND ? IN (buyer,seller)').get(target,id)
   if(kind==='chamado')return db.prepare('SELECT 1 FROM tickets WHERE id=? AND user_id=?').get(target,id)
   return false
 }
-export async function attachments({db,user,data,method,url,headers,now,json,allow}){
+export async function attachments({env,db,user,data,method,url,headers,now,json,allow}){
   if(method==='GET'){
     const row=db.prepare('SELECT * FROM attachments WHERE id=?').get(Number(url.searchParams.get('id')))
     if(!row||(!access(db,user,row.kind,row.target,false)&&!allow(row)))fail(404,'Arquivo indisponível.')
@@ -38,7 +38,7 @@ export async function attachments({db,user,data,method,url,headers,now,json,allo
   if(!user)fail(401,'Entre novamente.')
   const kind=clean(data.kind),target=Number(data.target)
   if(!Number.isSafeInteger(target)||!access(db,user,kind,target,true))fail(403,'Destino do anexo indisponível.')
-  const image=sanitizeServiceImage(Buffer.from(clean(data.image,800000),'base64'))
+  const image=await processImage(Buffer.from(clean(data.image,800000),'base64'),env)
   if(image.bytes.length>512000)fail(413,'A imagem precisa ter menos de 500 KB.')
   return json(transaction(db,()=>{
     if(['foto','capa'].includes(kind))db.prepare('DELETE FROM attachments WHERE kind=? AND author=?').run(kind,user.id)

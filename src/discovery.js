@@ -172,7 +172,7 @@ export function installIndex(db){
 export function discover(db,params,positive){
   const get=k=>clean(params.get(k),180)
   const query=clean(params.get('q'),500),{match,exact,correction,original,language,fast}=interpret(query)
-  let source=` FROM public_services s JOIN users u ON u.id=s.user_id LEFT JOIN listing_details l ON l.service=s.id
+  let source=` FROM public_services s LEFT JOIN active_service_exposure exposure ON exposure.service_id=s.id JOIN users u ON u.id=s.user_id LEFT JOIN identities_public ident ON ident.user_id=s.user_id LEFT JOIN listing_details l ON l.service=s.id
     LEFT JOIN public_profiles p ON p.user_id=s.user_id LEFT JOIN category_details c ON c.category=s.category
     LEFT JOIN (SELECT service,avg(stars) rating,count(*) votes FROM public_ratings GROUP BY service) a ON a.service=s.id`
   const where=['1'],args=[]
@@ -180,6 +180,7 @@ export function discover(db,params,positive){
   if(match){source+=' JOIN discovery_fts ON discovery_fts.rowid=s.id';add('discovery_fts MATCH ?',match)}
   else if(query&&!language&&!fast)add('0')
   if(language&&!get('languages'))add('s.user_id IN (SELECT rowid FROM public_profiles_facets WHERE public_profiles_facets MATCH ?)', 'languages:"'+language+'"')
+  if(get('sort')==='featured')add('exposure.service_id IS NOT NULL')
   const category=get('category')
   if(category)add('(s.category=? OR c.parent=?)',category,category)
   const max=positive(params,'maxPrice',1000000),min=positive(params,'minPrice',1000000),days=positive(params,'days',365),rating=positive(params,'rating',5)
@@ -189,6 +190,7 @@ export function discover(db,params,positive){
   if(days)add('s.days<=?',days)
   if(rating)add('a.rating>=?',rating)
   const residence=get('country').toUpperCase(),state=get('state').toUpperCase(),region=get('region')
+  if(residence||state||region||get('city'))add("coalesce(json_extract(ident.info,'$.showLocation'),1)=1")
   if(region&&(!Object.hasOwn(regions,region)||residence&&residence!=='BR'||state&&!regions[region].split(' ').includes(state)))fail('A região não corresponde à localização selecionada.')
   if(state&&(!/^[A-Z0-9]{1,3}$/.test(state)||residence==='BR'&&!states.includes(state)||residence==='PT'&&!/^(0[1-9]|1[0-8]|20|30)$/.test(state)))fail('Confira o estado ou a divisão regional.')
   for(const k of ['country','state','region','availability','international'])if(get(k))add(`json_extract(p.info,'$.${k}')=?`,k==='country'?country(residence):k==='state'?state:get(k))
@@ -229,9 +231,9 @@ export function discover(db,params,positive){
     else if(!params.size)order='s.id DESC'
     if(fast)order='s.days,'+order
   }
-  const services=db.prepare(`SELECT s.id,s.title,s.description,s.category,s.price,s.days,u.name,a.rating,a.votes,
-    json_extract(p.info,'$.country') country,json_extract(p.info,'$.state') state,json_extract(p.info,'$.mode') mode,
-    json_extract(p.info,'$.languages') languages,json_array_length(l.info,'$.packages') packageCount FROM_REPLACE ORDER BY ${order},s.id DESC LIMIT 24 OFFSET ?`.replace('FROM_REPLACE',source)).all(...args,...rankArgs,(page-1)*24)
+  const services=db.prepare(`SELECT s.id,s.title,s.description,s.category,s.price,s.days,s.user_id seller,u.name,exposure.campaign,exposure.ends,exposure.service_id IS NOT NULL featured,a.rating,a.votes,
+    CASE WHEN coalesce(json_extract(ident.info,'$.showLocation'),1) THEN json_extract(p.info,'$.country') END country,CASE WHEN coalesce(json_extract(ident.info,'$.showLocation'),1) THEN json_extract(p.info,'$.state') END state,json_extract(p.info,'$.mode') mode,
+    json_extract(p.info,'$.languages') languages,json_array_length(l.info,'$.packages') packageCount FROM_REPLACE ORDER BY exposure.service_id IS NULL,exposure.position,${order},s.id DESC LIMIT 24 OFFSET ?`.replace('FROM_REPLACE',source)).all(...args,...rankArgs,(page-1)*24)
   const inferred={language:get('languages')?'':language,fast:fast&&!get('sort')}
   const suggestions=[...new Set(services.slice(0,5).map(s=>s.title).concat(services.map(s=>s.category)))].slice(0,8)
   return {services,total,page,pages,more:page<pages,correction,facets,inferred,suggestions}

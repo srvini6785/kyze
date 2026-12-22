@@ -1,10 +1,12 @@
 import {installGovernance} from './governance.js'
+import {installBoost} from './boost.js'
 import {installDiscovery} from './discovery.js'
 export const categories = ['Desenvolvimento de sites','Desenvolvimento de sistemas','Desenvolvimento de aplicativos','Programação','Design gráfico','Identidade visual','Edição de vídeos','Motion design','Modelagem 3D','Marketing digital','Gestão de redes sociais','Copywriting','Tradução','Produção musical','Locução','Desenvolvimento de jogos','Bots e automações','Configuração de servidores Discord','Consultoria tecnológica','Suporte técnico','Inteligência artificial']
 
 export function installSchema(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL, password TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS identities_public(user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, username TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL, info TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users, expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS owner_resets(
       nonce TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id),
@@ -184,5 +186,6 @@ export function installSchema(db) {
   const addCategory = db.prepare('INSERT OR IGNORE INTO category_catalog(name,sort_order,active) VALUES(?,?,1)')
   categories.forEach((name,index)=>addCategory.run(name,index))
   installDiscovery(db)
+  installBoost(db)
   installGovernance(db)
 }
