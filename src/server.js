@@ -17,6 +17,10 @@ const assets = new Map([
   ['/app.js',['../web/app.js','text/javascript; charset=utf-8']],
   ['/service-images.js',['../web/service-images.js','text/javascript; charset=utf-8']],
   ['/theme.js', ['../web/theme.js','text/javascript; charset=utf-8']],
+  ['/orbit-worker.js', ['../web/orbit-worker.js','text/javascript; charset=utf-8']],
+  ['/orbit.js', ['../web/orbit.js','text/javascript; charset=utf-8']],
+  ['/kyze-word.svg', ['../web/kyze-word.svg','image/svg+xml']],
+  ['/crystal-poster.webp', ['../web/crystal-poster.webp','image/webp']],
   ['/motion.js', ['../web/motion.js','text/javascript; charset=utf-8']],
   ['/team.js', ['../web/team.js','text/javascript; charset=utf-8']],
   ['/style.css',['../web/style.css','text/css; charset=utf-8']],
@@ -27,7 +31,10 @@ const assets = new Map([
 export function app(file=process.env.DATABASE_FILE||'data/kyze.sqlite') {
   const db = openStore(file)
   installSearch(db)
-  const environment={...process.env,MEDIA:localMedia(db)}
+  const environment={...process.env,MEDIA:localMedia(db),async encodeImage(bytes){
+    const {default:sharp}=await import('sharp')
+    return sharp(bytes,{limitInputPixels:20000000,failOn:'error'}).rotate().resize({width:2400,height:2400,fit:'inside',withoutEnlargement:true}).webp({quality:87}).toBuffer()
+  }}
   const server = http.createServer(async (req,res) => {
     res.setHeader('X-Content-Type-Options','nosniff')
     res.setHeader('X-Frame-Options','DENY')
@@ -35,7 +42,7 @@ export function app(file=process.env.DATABASE_FILE||'data/kyze.sqlite') {
     res.setHeader('Cache-Control','no-store')
     res.setHeader('Referrer-Policy','same-origin')
     if(production)res.setHeader('Strict-Transport-Security','max-age=31536000')
-    res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; form-action 'self'; object-src 'none'; base-uri 'none'")
+    res.setHeader('Content-Security-Policy',"default-src 'none'; connect-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; form-action 'self'; object-src 'none'; base-uri 'none'")
     try {
       const url = new URL(req.url, 'http://localhost')
       if(req.method==='GET'&&publicPath(url.pathname)){
@@ -83,6 +90,8 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
 
 function localMedia(db){
   db.exec('CREATE TABLE IF NOT EXISTS local_media(key TEXT PRIMARY KEY,bytes BLOB NOT NULL)')
+  // O armazenamento local compartilha a transação com a fila de limpeza.
+  db.exec('BEGIN IMMEDIATE; DELETE FROM local_media WHERE key IN (SELECT object_key FROM media_removals); DELETE FROM media_removals; COMMIT')
   return {
     async get(key){const row=db.prepare('SELECT bytes FROM local_media WHERE key=?').get(key);return row?{body:row.bytes}:null},
     async put(key,bytes){db.prepare('INSERT INTO local_media VALUES(?,?)').run(key,bytes)},

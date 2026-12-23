@@ -11,7 +11,8 @@ const groups=[
   'design designer grafico grafica arte artes',
   'marketing trafego campanhas publicidade anuncios',
   'traducao traduzir tradutor idiomas translation translate traduccion',
-  'programacao programador software desenvolvimento codigo',
+  'programacao programador software desenvolvimento codigo desenvolvedor desenvolvedora developer',
+  'modelagem modelador modelar modelagem3d modelador3d modeling modelling',
   'aplicativo app aplicativos mobile android ios',
   'redes sociais social midia conteudo instagram reels tiktok',
   'inteligencia artificial ia ai generativa',
@@ -31,7 +32,13 @@ function near(a,b){
     a.length>b.length?a.slice(i+1)===b.slice(i):a.slice(i)===b.slice(i+1)
 }
 export function interpret(query){
-  const tokens=normalize(query).split(' ').filter(Boolean)
+  let language='',fast=false
+  const text=normalize(query)
+    .replace(/\b(?:fale|fala|fluente em|atenda em|atendimento em) (portugues|ingles|espanhol|frances|alemao|italiano|japones|mandarim)\b/g,(_,name)=>{language=name;return ' '})
+    .replace(/\b(?:entrega rapida|prazo curto|com urgencia|urgente)\b/g,()=>{fast=true;return ' '})
+    .replace(/\b(?:trabalhe|trabalha|especialista) (?:com|em)\b/g,' ')
+    .replace(/\b(?:desenvolvedor|desenvolvedora|programador) para (?:criar|desenvolver|fazer)\b/g,' ')
+  const tokens=text.split(' ').filter(Boolean)
   const words=tokens.filter(x=>!stop.has(x))
   const original=[...new Set(words.length?words:tokens)].slice(0,10)
   const fixed=original.map(x=>vocabulary.includes(x)||vocabulary.some(v=>v.startsWith(x))?x:vocabulary.find(v=>near(x,v))||x)
@@ -44,7 +51,7 @@ export function interpret(query){
   const precise=fixed.map(w=>translation.get(w)||w)
   const title=precise.map(w=>'title:"'+w+'"*').join(' OR ')
   const literal=precise.map(w=>'"'+w+'"*').join(' AND ')
-  return {exact:title?'('+literal+') AND ('+title+')':'',match:terms.join(' AND '),correction:original.join(' ')!==fixed.join(' ')?fixed.join(' '):null,original}
+  return {exact:title?'('+literal+') AND ('+title+')':'',match:terms.join(' AND '),correction:original.join(' ')!==fixed.join(' ')?fixed.join(' '):null,original,language,fast}
 }
 
 export const regions={Norte:'AC AP AM PA RO RR TO',Nordeste:'AL BA CE MA PB PE PI RN SE','Centro-Oeste':'DF GO MT MS',Sudeste:'ES MG RJ SP',Sul:'PR RS SC'}
@@ -164,23 +171,29 @@ export function installIndex(db){
 }
 export function discover(db,params,positive){
   const get=k=>clean(params.get(k),180)
-  const query=clean(params.get('q'),500),{match,exact,correction,original}=interpret(query)
-  let source=` FROM public_services s JOIN users u ON u.id=s.user_id LEFT JOIN listing_details l ON l.service=s.id
+  const query=clean(params.get('q'),500),{match,exact,correction,original,language,fast}=interpret(query)
+  let source=` FROM public_services s LEFT JOIN active_service_exposure exposure ON exposure.service_id=s.id JOIN users u ON u.id=s.user_id LEFT JOIN identities_public ident ON ident.user_id=s.user_id LEFT JOIN listing_details l ON l.service=s.id
     LEFT JOIN public_profiles p ON p.user_id=s.user_id LEFT JOIN category_details c ON c.category=s.category
     LEFT JOIN (SELECT service,avg(stars) rating,count(*) votes FROM public_ratings GROUP BY service) a ON a.service=s.id`
   const where=['1'],args=[]
   const add=(clause,...values)=>{where.push(clause);args.push(...values)}
   if(match){source+=' JOIN discovery_fts ON discovery_fts.rowid=s.id';add('discovery_fts MATCH ?',match)}
-  else if(query)add('0')
+  else if(query&&!language&&!fast)add('0')
+  if(language&&!get('languages'))add('s.user_id IN (SELECT rowid FROM public_profiles_facets WHERE public_profiles_facets MATCH ?)', 'languages:"'+language+'"')
+  if(get('sort')==='featured')add('exposure.service_id IS NOT NULL')
   const category=get('category')
   if(category)add('(s.category=? OR c.parent=?)',category,category)
   const max=positive(params,'maxPrice',1000000),min=positive(params,'minPrice',1000000),days=positive(params,'days',365),rating=positive(params,'rating',5)
   if(min&&max&&min>max)fail('O preço mínimo supera o máximo.')
-  if(min)add('s.price>=?',min*100)
-  if(max)add('s.price<=?',max*100)
+  if(min)add('s.price>=?',min)
+  if(max)add('s.price<=?',max)
   if(days)add('s.days<=?',days)
   if(rating)add('a.rating>=?',rating)
-  for(const k of ['country','state','region','availability','international'])if(get(k))add(`json_extract(p.info,'$.${k}')=?`,k==='country'?country(get(k).toUpperCase()):k==='state'?get(k).toUpperCase():get(k))
+  const residence=get('country').toUpperCase(),state=get('state').toUpperCase(),region=get('region')
+  if(residence||state||region||get('city'))add("coalesce(json_extract(ident.info,'$.showLocation'),1)=1")
+  if(region&&(!Object.hasOwn(regions,region)||residence&&residence!=='BR'||state&&!regions[region].split(' ').includes(state)))fail('A região não corresponde à localização selecionada.')
+  if(state&&(!/^[A-Z0-9]{1,3}$/.test(state)||residence==='BR'&&!states.includes(state)||residence==='PT'&&!/^(0[1-9]|1[0-8]|20|30)$/.test(state)))fail('Confira o estado ou a divisão regional.')
+  for(const k of ['country','state','region','availability','international'])if(get(k))add(`json_extract(p.info,'$.${k}')=?`,k==='country'?country(residence):k==='state'?state:get(k))
   for(const k of ['city','languages','specialty','area','subcategory'])if(get(k)){
     const listing=k==='subcategory'
     const table=listing?'listing_details_facets':'public_profiles_facets'
@@ -216,9 +229,12 @@ export function discover(db,params,positive){
       rankArgs.push(original.join(' '),exact)
     }
     else if(!params.size)order='s.id DESC'
+    if(fast)order='s.days,'+order
   }
-  const services=db.prepare(`SELECT s.id,s.title,s.description,s.category,s.price,s.days,u.name,a.rating,a.votes,
-    json_extract(p.info,'$.country') country,json_extract(p.info,'$.state') state,json_extract(p.info,'$.mode') mode,
-    json_extract(p.info,'$.languages') languages,json_array_length(l.info,'$.packages') packageCount FROM_REPLACE ORDER BY ${order},s.id DESC LIMIT 24 OFFSET ?`.replace('FROM_REPLACE',source)).all(...args,...rankArgs,(page-1)*24)
-  return {services,total,page,pages,more:page<pages,correction,facets,suggestions:[...new Set(services.slice(0,5).map(s=>s.title))]}
+  const services=db.prepare(`SELECT s.id,s.title,s.description,s.category,s.price,s.days,s.user_id seller,u.name,exposure.campaign,exposure.ends,exposure.service_id IS NOT NULL featured,a.rating,a.votes,
+    CASE WHEN coalesce(json_extract(ident.info,'$.showLocation'),1) THEN json_extract(p.info,'$.country') END country,CASE WHEN coalesce(json_extract(ident.info,'$.showLocation'),1) THEN json_extract(p.info,'$.state') END state,json_extract(p.info,'$.mode') mode,
+    json_extract(p.info,'$.languages') languages,json_array_length(l.info,'$.packages') packageCount FROM_REPLACE ORDER BY exposure.service_id IS NULL,exposure.position,${order},s.id DESC LIMIT 24 OFFSET ?`.replace('FROM_REPLACE',source)).all(...args,...rankArgs,(page-1)*24)
+  const inferred={language:get('languages')?'':language,fast:fast&&!get('sort')}
+  const suggestions=[...new Set(services.slice(0,5).map(s=>s.title).concat(services.map(s=>s.category)))].slice(0,8)
+  return {services,total,page,pages,more:page<pages,correction,facets,inferred,suggestions}
 }

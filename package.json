@@ -8,6 +8,7 @@
   "scripts": {
     "start": "node src/server.js",
     "build": "node scripts/build-assets.js",
+    "lint": "node scripts/check.js",
     "check": "node scripts/check.js",
     "test": "node --test",
     "test:e2e": "playwright test",
@@ -15,11 +16,12 @@
   },
   "dependencies": {
     "@simplewebauthn/server": "14.2.0",
-    "bcryptjs": "3.0.3"
+    "bcryptjs": "3.0.3",
+    "sharp": "0.35.6"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.11.1",
-    "@playwright/test": "^1.65.2",
-    "lighthouse": "^13.0.3"
+    "@axe-core/playwright": "4.11.1",
+    "@playwright/test": "1.65.2",
+    "lighthouse": "13.8.0"
   }
 }

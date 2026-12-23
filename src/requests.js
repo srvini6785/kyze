@@ -1,3 +1,4 @@
+import {attribute} from './boost.js'
 import {createHash} from 'node:crypto'
 function reject(status,message) {
   throw Object.assign(new Error(message),{status})
@@ -61,7 +62,8 @@ export function createRequest(db,actor,service,brief,expectedPrice,expectedDays,
     const documents=terms.accept?.()||[]
     const order=db.prepare("INSERT INTO requests(service,buyer,seller,title,scope,price,days,brief,status) VALUES(?,?,?,?,?,?,?,?,'requested') RETURNING id").get(service,actor,s.user_id,s.title,s.description,s.price,s.days,brief)
     db.prepare("INSERT INTO request_events(request,actor,status,note) VALUES(?,?,'requested','Briefing enviado')").run(order.id,actor)
-    db.prepare("INSERT INTO contracts VALUES(?,?,?)").run(order.id,JSON.stringify({info,packageIndex:index,documents,ai:terms.ai||'',confidential:terms.confidential||'',share:terms.share||null,currency:'BRL'}),Date.now())
+    const boost=attribute(db,actor,service,order.id,terms,Date.now())
+    db.prepare("INSERT INTO contracts VALUES(?,?,?)").run(order.id,JSON.stringify({info,packageIndex:index,documents,ai:terms.ai||'',confidential:terms.confidential||'',boost,share:boost?.share||terms.share||null,currency:'BRL'}),Date.now())
     return order
   })
 }
@@ -91,9 +93,10 @@ export function changeRequest(db,actor,id,action,note,acceptedShare,config={}) {
     if(action==='accept' && !db.prepare("SELECT 1 FROM professionals WHERE user_id=? AND status='approved'").get(actor))reject(403,'Perfil indisponível para aceitar pedidos.')
     if(action==='accept'){
       const wallet=db.prepare('SELECT account FROM stripe_accounts WHERE seller=? AND mode=? AND active=1').get(actor,config.mode||'')
-      const share=config.share
-      if(!wallet||!config.enabled||!Number.isInteger(share)||share<1||share>10000)reject(409,'O recebimento precisa ser configurado pela equipe Kyze.')
       const recorded=JSON.parse(db.prepare('SELECT details FROM contracts WHERE request=?').get(id)?.details||'{}')
+      const share=recorded.boost?recorded.share:config.share
+      if(recorded.boost&&recorded.boost.mode!==config.mode)reject(409,'Confira o ambiente do pedido.')
+      if(!wallet||!config.enabled||!Number.isInteger(share)||share<1||share>10000)reject(409,'O recebimento precisa ser configurado pela equipe Kyze.')
       if(recorded.share&&recorded.share!==share)reject(409,'Condições diferentes da solicitação. Consulte o atendimento.')
       if(share!==acceptedShare)reject(409,'As condições comerciais mudaram. Atualize o pedido.')
       db.prepare('INSERT INTO order_terms VALUES(?,?,?,?)').run(id,wallet.account,share,config.mode)

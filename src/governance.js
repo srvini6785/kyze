@@ -35,7 +35,14 @@ export function installGovernance(db){
     CREATE TABLE IF NOT EXISTS recovery_expiry(user_id INTEGER PRIMARY KEY REFERENCES users,expires INTEGER);
     CREATE TABLE IF NOT EXISTS session_info(token TEXT PRIMARY KEY REFERENCES sessions ON DELETE CASCADE,device TEXT,created INTEGER);
     CREATE TABLE IF NOT EXISTS oauth_pending(state TEXT PRIMARY KEY,provider TEXT,nonce TEXT,browser TEXT,expires INTEGER,subject TEXT,email TEXT);
+    CREATE INDEX IF NOT EXISTS oauth_expiry ON oauth_pending(expires);
+    CREATE INDEX IF NOT EXISTS oauth_browser ON oauth_pending(browser);
+    CREATE TABLE IF NOT EXISTS oauth_context(
+      state TEXT PRIMARY KEY REFERENCES oauth_pending(state) ON DELETE CASCADE,
+      purpose TEXT NOT NULL CHECK(purpose IN ('login','link','password','privacy')),
+      binding TEXT NOT NULL,destination TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS oauth_accounts(provider TEXT,subject TEXT,user_id INTEGER REFERENCES users,PRIMARY KEY(provider,subject));
+    CREATE INDEX IF NOT EXISTS oauth_user ON oauth_accounts(user_id,provider);
     CREATE TABLE IF NOT EXISTS attachments(id INTEGER PRIMARY KEY,author INTEGER REFERENCES users,kind TEXT,target INTEGER,mime TEXT,bytes BLOB,created INTEGER);
     CREATE INDEX IF NOT EXISTS attachment_target ON attachments(kind,target);
     CREATE TRIGGER IF NOT EXISTS doc_protected BEFORE UPDATE ON documents WHEN old.status IN ('published','replaced','archived','scheduled') AND

@@ -1,7 +1,9 @@
 <!doctype html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-type="software">
 <head>
   <meta charset="utf-8">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
   <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
   <meta name="description" content="Encontre profissionais de design, tecnologia e criação para tirar seu projeto do papel na Kyze.">
   <meta name="robots" content="index,follow">
@@ -15,12 +17,44 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+  <div id="opening" role="dialog" aria-modal="true" aria-label="Abrindo a Kyze">
+    <div class="opening-content">
+      <div class="opening-logo">
+        <img src="/logo.png" alt="Kyze" width="435" height="145" fetchpriority="high">
+        <svg viewBox="54 32 340 84" aria-hidden="true">
+          <defs>
+            <path id="mark-0" pathLength="1" fill-rule="evenodd" clip-rule="evenodd" d="M57 65 78.5 42Q83 36 93 36H151Q171 37 161.5 55L136 84H115L137.6 57.3H84Z"/>
+            <path id="mark-1" pathLength="1" fill-rule="evenodd" clip-rule="evenodd" d="M73.5 97Q61 88 71 77L84 63H105Z"/>
+            <path id="mark-2" pathLength="1" fill-rule="evenodd" clip-rule="evenodd" d="M75 101 94 79H114L102 93H136L143 85H164L147 105Q142 111 131 111H84Q69 111 75 101Z"/>
+            <path id="mark-3" pathLength="1" fill-rule="evenodd" clip-rule="evenodd" d="M178 95 185.3 46Q186 42 190 41L204 36.5 198.1 69.5 220 51.5H247L260.6 76.5 275 51.5H290L259 106Q256.4 111 250.5 111H241L253 90.5 234 56 213.7 72.6 236 95H216.5L196.6 75.5 193.5 95Z"/>
+            <path id="mark-4" pathLength="1" fill-rule="evenodd" clip-rule="evenodd" d="M289 63 293 54Q294.5 51.5 298 51.5H331Q337.6 51.5 337 56.9Q336.6 60 333 63L307.7 83.7H334L331 95H282Q280.2 88.3 288 83L313 63Z"/>
+            <path id="mark-5" pathLength="1" fill-rule="evenodd" clip-rule="evenodd" d="M349 77.3Q349.3 84.9 360 84.9H385L379.5 95H354Q331 94.8 335.6 70.9Q339.5 50 363.3 50.9Q393 51 387.6 77.3Z M349.9 68.7H375Q375.5 61.1 363 61.1Q352 61.1 349.9 68.7Z"/>
+            <clipPath id="brand-mask">
+              <use href="#mark-3"/><use href="#mark-4"/><use href="#mark-5"/>
+            </clipPath>
+            <path id="current" d="M162 81 179 72 191 78 209 67 206 73 219 72 232 79 240 73 250 74 264 67 271 73 293 71 287 76 307 72 324 81 333 74 348 76 356 70 365 73 381 70 399 72"/>
+          </defs>
+          <g class="opening-line" fill="none">
+            <use href="#mark-0"/><use href="#mark-1"/><use href="#mark-2"/>
+            <use href="#mark-3"/><use href="#mark-4"/><use href="#mark-5"/>
+          </g>
+          <g clip-path="url(#brand-mask)" fill="none">
+            <use class="opening-bolt" href="#current"/>
+            <use class="opening-bolt bolt-light" href="#current"/>
+          </g>
+        </svg>
+      </div>
+      <progress aria-label="Recursos carregados" max="5" value="0"></progress>
+    </div>
+    <button type="button">Pular</button>
+  </div>
   <a class="skip" href="#main">Pular para o conteúdo</a>
   <header class="topbar">
     <div class="wrap header-inner">
       <a href="#catalogo" class="brand" aria-label="Kyze, início"><img src="/logo.png" alt="Kyze"></a>
       <nav aria-label="Navegação principal" class="nav">
         <a href="#catalogo" data-nav="catalogo">Explorar</a>
+        <a href="#discover" data-nav="discover">Discover</a>
         <a href="#profissional" data-nav="profissional">Área profissional</a>
         <a href="#mensagens" data-nav="mensagens">Mensagens</a>
         <a href="#pedidos" data-nav="pedidos" id="orders-nav" hidden>Pedidos</a>
@@ -35,12 +69,14 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.7 5.2a18 18 0 0 0-4.4-1.4l-.6 1.2a16 16 0 0 0-5.4 0l-.6-1.2a18 18 0 0 0-4.4 1.4C1.5 9.4.8 13.5 1.2 17.5a18 18 0 0 0 5.4 2.7l1.2-2a11 11 0 0 1-1.9-.9l.5-.4a12.8 12.8 0 0 0 11.2 0l.5.4a11 11 0 0 1-1.9.9l1.2 2a18 18 0 0 0 5.4-2.7c.5-4.6-.8-8.7-3.1-12.3ZM8.8 14.5c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2Zm6.4 0c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2Z"/></svg>
           <span>Discord</span>
         </a>
-        <a class="button account" href="#painel" id="account">Entrar</a>
+        <a class="button account" href="#painel" id="account">Conta</a>
       </div>
     </div>
   </header>
   <nav id="dock" aria-label="Atalhos" hidden></nav>
-  <main id="main" class="wrap" tabindex="-1"><div class="skeleton" role="status">Carregando a Kyze…</div></main>
+  <main id="main" class="wrap" tabindex="-1"><noscript>
+    <!--kyze-public-->
+  </noscript><div class="skeleton" role="status">Carregando a Kyze…</div></main>
   <p id="notice" role="status" aria-live="polite"></p>
   <footer><div class="wrap foot-inner"><a class="brand" href="#catalogo" aria-label="Kyze, início"><img src="/logo.png" alt="Kyze"></a><nav aria-label="Institucional"><a href="#sobre">Sobre a Kyze</a><a href="#ajuda">Como funciona</a><a href="#legal">Central jurídica</a><a href="#privacidade">Privacidade</a><a href="#denuncia">Denunciar</a></nav><a href="#atendimento">Atendimento ↗</a></div></footer>
   <script type="module" src="/app.js"></script>

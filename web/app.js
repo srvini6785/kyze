@@ -8,6 +8,10 @@ const main = document.querySelector('#main')
 const notice = document.querySelector('#notice')
 const themeButton = document.querySelector('#theme-toggle')
 const themeMedia = window.matchMedia?.('(prefers-color-scheme: dark)') || {matches:false,addEventListener(){}}
+function pageTransition(){
+  const style=window.getComputedStyle?.(document.documentElement)
+  return {duration:parseFloat(style?.getPropertyValue('--duration-fast'))||250,easing:style?.getPropertyValue('--ease-smooth-out').trim()||'ease-out'}
+}
 const prefersReducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
 let cleanupControls = () => {}
 let cleanupImages = () => {}
@@ -100,6 +104,24 @@ function announce(message) {
   notice.textContent = message
   noticeTimer = setTimeout(() => { notice.textContent = '' }, 7000)
 }
+function updateSession(account, state) {
+  if(user?.id!==account?.id){
+    panel=null
+    teamAccess={}
+    teamUiState={}
+  }
+  user=account||null
+  document.documentElement.dataset.session=state||(user?.must_change_password?'password-required':user?.restricted?'restricted':user?'authenticated':'guest')
+  document.querySelector('#account').textContent=user?'Minha conta':state==='unavailable'?'Conta':'Entrar'
+  document.querySelector('#orders-nav').hidden=!user
+  const favorites=document.querySelector('#favorites-nav')
+  favorites.hidden=!user
+  if(!user){
+    favorites.setAttribute?.('aria-label','Favoritos')
+    const count=favorites.querySelector?.('.favorite-count')
+    if(count)count.textContent=''
+  }
+}
 async function api(path, body) {
   let response, result
   const controller = new AbortController()
@@ -122,7 +144,8 @@ async function api(path, body) {
     clearTimeout(timeout)
   }
   if (!response.ok || !result || typeof result !== 'object') {
-    throw Object.assign(Error(result?.error || 'Não foi possível carregar os dados.'),{status:response.status})
+    const message=response.status>=500?'O serviço está temporariamente indisponível. Tente novamente em instantes.':result?.error
+    throw Object.assign(Error(message || 'Não foi possível carregar os dados.'),{status:response.status})
   }
   return result
 }
@@ -181,7 +204,7 @@ function enhanceSelects(root) {
     const arrow = document.createElement('span')
     arrow.className = 'kyze-select__arrow'
     arrow.setAttribute('aria-hidden', 'true')
-    arrow.innerHTML = icon('chevron')
+    arrow.append(viewFragment(icon('chevron')))
     trigger.append(value, arrow)
     const menu = document.createElement('div')
     menu.className = 'kyze-select__menu'
@@ -340,29 +363,71 @@ function enhanceSelects(root) {
   }, {signal})
   return () => controller.abort()
 }
-function servicePage({service:s,reviews,owned,related=[],docs=[],saved}){
+function servicePage({service:s,reviews=[],owned,related=[],docs=[],saved}){
   const tiers=s.info?.packages||[]
   const choices=tiers.length?'<fieldset class="package-options"><legend>Escolha o pacote</legend>'+
     [{name:s.info.packageName||'Básico',price:s.price,days:s.days,revisions:s.info.revisions,scope:''},...tiers].map((p,i)=>
       `<label><input type="radio" name="packageIndex" value="${i}" data-tier="${esc(JSON.stringify(p))}" ${i?'':'checked'}><span><strong>${esc(p.name)} · ${money(p.price)}</strong><small>${esc(packageSummary(p))}</small>${p.scope?'<span>'+esc(p.scope)+'</span>':''}</span></label>`).join('')+'</fieldset>':''
   const gallery=s.images?.length?'<div class="service-gallery" aria-label="Galeria do serviço">'+s.images.map((image,index)=>'<a href="'+esc(image.url)+'" target="_blank" rel="noopener"><img src="'+esc(image.url)+'" alt="'+esc(s.title)+' · imagem '+(index+1)+'" loading="lazy" decoding="async"></a>').join('')+'</div>':''
-  const details='<section class="surface">'+section('Sobre o serviço')+gallery+'<p class="body-copy">'+esc(s.description)+'</p><p class="byline">'+esc(s.name)+' · '+esc(s.category)+'</p>'+scopeInfo(tiers.length?{...s.info,packageName:'',revisions:'',attributes:Object.fromEntries(Object.entries(s.info.attributes||{}).filter(([k])=>k!=='Revisões'))}:s.info)+sellerInfo(s.profile)+reportLink('Anúncio #'+s.id,'Denunciar anúncio')+' · '+reportLink('Profissional #'+s.seller,'Denunciar profissional')+'</section>'
+  const details='<section class="surface">'+section('Sobre o serviço')+gallery+'<p class="body-copy">'+esc(s.description)+'</p><p class="byline">'+sellerLink(s)+' · '+esc(s.category)+'</p>'+scopeInfo(tiers.length?{...s.info,faq:'',packageName:'',revisions:'',attributes:Object.fromEntries(Object.entries(s.info.attributes||{}).filter(([k])=>k!=='Revisões'))}:{...s.info,faq:''})+sellerInfo(s.profile)+reportLink('Anúncio #'+s.id,'Denunciar anúncio')+' · '+reportLink('Profissional #'+s.seller,'Denunciar profissional')+'</section>'
   let action=buttonLink(routeLink('entrar',{next:'servico?id='+s.id}),'Entrar para contratar')
   if(owned)action=buttonLink('#profissional','Gerenciar anúncio')
   else if(user)action=form('orders',choices+hidden('id',s.id)+hidden('price',s.price)+hidden('days',s.days)+hidden('scope',s.description)+hidden('title',s.title)+hidden('revision',s.revision||'')+area('O que você precisa?', 'brief',10,4000)+selectField('Uso de IA','ai',['Permitido','Não utilizar','Consultar antes'],'','Conforme o anúncio')+optional('Condições de sigilo','confidential')+'<p class="muted" data-tier-total aria-live="polite">Total da contratação · '+money(s.price)+' · '+esc(packageSummary({...s,revisions:s.info?.revisions}))+'</p>'+acceptance(docs),'Solicitar contratação')
-  return '<a class="back" href="#catalogo">'+icon('back')+'Catálogo</a><h1>'+esc(s.title)+'</h1><div class="workspace">'+details+'<section class="surface">'+section('<span data-tier-price>'+money(s.price)+'</span>')+'<p>Prazo de entrega: <span data-tier-days>'+s.days+'</span> dia(s) após a confirmação do pagamento.</p>'+(!user||owned?choices:'')+(user&&!owned?'<button class="secondary" data-favorite="'+s.id+'" data-saved="'+!saved+'">'+(saved?'Remover dos favoritos':'Salvar nos favoritos')+'</button>':'')+action+(user&&!owned?'<button class="secondary contact" data-chat="'+s.id+'">'+icon('chat')+'Falar com o profissional</button>':'')+'</section></div>'+section('Avaliações')+(reviews.length?reviews.map(r=>'<article class="surface"><strong>'+r.stars+' / 5</strong><p>'+esc(r.body)+'</p>'+reportLink('Avaliação #'+r.request)+'</article>').join(''):note('Ainda não há avaliações publicadas.'))+(related.length?section('Serviços relacionados')+cards(related):'')
+  return '<a class="back" href="#catalogo">'+icon('back')+'Catálogo</a>'+paidLabel(s)+'<h1>'+esc(s.title)+'</h1><div class="workspace offer">'+details+'<section class="surface contract">'+section('<span data-tier-price>'+money(s.price)+'</span>')+'<p>Prazo de entrega: <span data-tier-days>'+s.days+'</span> dia(s) após a confirmação do pagamento.</p>'+(!user||owned?choices:'')+(user&&!owned?'<button class="secondary" data-favorite="'+s.id+'" data-saved="'+!saved+'">'+(saved?'Remover dos favoritos':'Salvar nos favoritos')+'</button>':'')+action+(user&&!owned?'<button class="secondary contact" data-chat="'+s.id+'">'+icon('chat')+'Falar com o profissional</button>':'')+'</section></div><dialog class="lightbox" aria-label="Galeria ampliada"><button data-dismiss aria-label="Fechar">×</button><img alt=""><div><button data-step="-1">Anterior</button><output></output><button data-step="1">Próxima</button></div></dialog>'+section('Perguntas frequentes')+(s.info?.faq?'<p class="body-copy">'+esc(s.info.faq)+'</p>':'')+'<details class="surface"><summary>Quando começa o prazo?</summary><p>Após a confirmação do pagamento. Confira o prazo do pacote selecionado antes de contratar.</p></details><details class="surface"><summary>O que devo enviar ao profissional?</summary><p>'+esc(s.info?.requirements||'Descreva o objetivo e inclua as referências necessárias para a entrega de '+s.title+'.')+'</p></details>'+section('Avaliações')+(reviews.length?reviews.map(r=>'<article class="surface"><strong>'+r.stars+' / 5</strong><p>'+esc(r.body)+'</p>'+reportLink('Avaliação #'+r.request)+'</article>').join(''):note('Ainda não há avaliações publicadas.'))+(related.length?section('Serviços relacionados')+cards(related):'')
 }
 function recoveryPage(){
-  return '<div class="auth-layout">'+brandArt+'<section class="auth-form"><h1>Recuperar conta</h1><p>Use o código gerado em Segurança. Cada código vale por 90 dias e funciona uma única vez.</p>'+form('auth/recover',input('E-mail','email','email','autocomplete="email"')+input('Código de recuperação','code','text','autocomplete="off"')+input('Nova senha','password','password','minlength="12" maxlength="128" autocomplete="new-password"'),'Recuperar acesso')+'<a href="#entrar">Voltar à entrada</a></section></div>'
+  const next=destination('recuperar',locationState().params)
+  return authLayout('recover','Recuperar conta','Use o código gerado em Segurança. Ele vale por 90 dias e só pode ser usado uma vez.',
+    form('auth/recover',input('E-mail','email','email','autocomplete="email"')+input('Código de recuperação','code','text','autocomplete="off"')+input('Nova senha','password','password','minlength="12" maxlength="128" autocomplete="new-password"'),'Recuperar acesso')+
+    '<a href="'+esc(routeLink('entrar',{next}))+'">Voltar à entrada</a>')
 }
-function securityPage(others){
+const providerName=p=>p==='google'?'Google':'Apple'
+function providerIcon(p){
+  const paths=p==='google'?
+    '<path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.76h3.57c2.09-1.92 3.27-4.75 3.27-8.09Z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.76c-.98.66-2.24 1.05-3.71 1.05-2.86 0-5.29-1.93-6.16-4.53H2.15v2.84A11 11 0 0 0 12 23Z"/><path fill="#FBBC05" d="M5.84 14.1a6.61 6.61 0 0 1 0-4.2V7.06H2.15a11.01 11.01 0 0 0 0 9.88Z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.07.56 4.21 1.65l3.15-3.15A10.55 10.55 0 0 0 12 1 11 11 0 0 0 2.15 7.06L5.84 9.9C6.71 7.3 9.14 5.38 12 5.38Z"/>':
+    '<path fill="currentColor" d="M17.1 1c.12 1.35-.49 2.71-1.25 3.61-.84.99-2.21 1.76-3.52 1.65-.16-1.31.5-2.69 1.25-3.54C14.44 1.76 15.88 1.04 17.1 1ZM21 17.2c-.51 1.49-1.15 2.66-2.07 3.98-1.04 1.47-2.09 2.2-3.45 2.15-1.27-.02-1.68-.81-3.45-.81-1.75 0-2.27.79-3.45.86-1.31.05-2.33-1.01-3.38-2.49C2.24 16.65 1.3 10.54 4.3 7.74c1.5-1.45 3.73-1.93 5.57-1.23.98.38 1.77.72 2.42.72.58 0 1.59-.43 2.8-.8 2.14-.61 4.3.21 5.47 1.92-3.59 2.14-3.05 7.05.44 8.85Z"/>'
+  return '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24">'+paths+'</svg>'
+}
+function connections(methods){
+  if(!methods)return ''
+  const {linked,local,providers,confirmation}=methods
+  const current=confirmation?.provider
+  const confirmPassword=input('Senha atual','password','password','autocomplete="current-password"')
+  const fields=(action,p)=>hidden('action',action)+hidden('provider',p)
+  const changeNote=note('Ao alterar os métodos de acesso, as outras sessões serão encerradas. Gere outro código de recuperação depois da alteração.')
+  const choice=locationState().params
+  let actions=choice.has('erro')?'<p role="alert">A confirmação foi cancelada ou expirou. Tente novamente.</p>':''
+  if(confirmation&&['link','password'].includes(confirmation.purpose)){
+    if(confirmation.purpose==='link'&&local){
+      actions+=note('Confirme sua senha para vincular a identidade escolhida no '+providerName(current)+'.')+
+        form('access-methods',fields('link',current)+confirmPassword,'Confirmar vínculo com '+providerName(current))
+    }else if(confirmation.confirmed&&!local){
+      actions+=form('access-methods',fields('password',current)+input('Nova senha','newPassword','password','autocomplete="new-password" minlength="12" maxlength="128"'),'Definir senha')
+    }else actions+='<p role="alert">Confirme com a mesma conta que você usou para entrar.</p>'
+    actions+=form('access-cancel','','Cancelar confirmação')
+  }else{
+    for(const p of ['google','apple']){
+      const name=providerName(p)
+      if(linked.includes(p)){
+        actions+='<h3>'+name+' vinculado</h3>'
+        if(local)actions+='<details class="item"><summary>Desvincular '+name+'</summary>'+form('access-methods',fields('unlink',p)+confirmPassword,'Confirmar desvinculação')+'</details>'
+        else if(providers.includes(p))actions+=note('Você acessa a Kyze pelo '+name+'. Para entrar também por e-mail, confirme sua identidade antes de criar uma senha.')+buttonLink('/api/identity/'+p+'/start?purpose=password','Confirmar com '+name)
+        if(!providers.includes(p))actions+=note('O acesso por este provedor está indisponível no momento.')
+      }else if(local&&providers.includes(p)&&!user.restricted)actions+=buttonLink('/api/identity/'+p+'/start?purpose=link','Vincular '+name)
+    }
+  }
+  return actions?'<section class="surface stack">'+section('Métodos de acesso')+actions+changeNote+'</section>':''
+}
+function securityPage(others,methods){
   const passwordForm=form('change-password',
     input('Senha atual','password','password','autocomplete="current-password"')+
     input('Nova senha','newPassword','password','autocomplete="new-password" minlength="12" maxlength="128"')+
     note('Use pelo menos 12 caracteres. Ao salvar, as outras sessões serão encerradas e o código de recuperação anterior perderá a validade.'),
     'Alterar senha')
 
-  return back+'<h1>Segurança</h1><section class="surface sessions">'+section('Sessões ativas')+note(others?'Outras sessões conectadas: '+others+'.':'Apenas esta sessão está conectada.')+(others?form('logout-others','','Encerrar outras sessões'):'')+'</section><section class="surface sessions">'+section('Alterar senha')+passwordForm+'</section><section class="surface">'+section('Código de recuperação')+note('Guarde o código fora da Kyze. Ele permite definir uma nova senha e perde a validade após o uso ou a emissão de outro código.')+form('recovery-code',input('Senha atual','password','password','autocomplete="current-password"'),'Gerar código')+'<output class="body-copy" id="recovery-output" hidden></output></section>'
+  const sessions='<section class="surface sessions">'+section('Sessões ativas')+note(others?'Outras sessões conectadas: '+others+'.':'Apenas esta sessão está conectada.')+(others?form('logout-others','','Encerrar outras sessões'):'')+'</section>'
+  const local='<section class="surface sessions">'+section('Alterar senha')+passwordForm+'</section><section class="surface">'+section('Código de recuperação')+note('Guarde o código fora da Kyze. Ele permite definir uma nova senha e perde a validade após o uso ou a emissão de outro código.')+form('recovery-code',input('Senha atual','password','password','autocomplete="current-password"'),'Gerar código')+'<output class="body-copy" id="recovery-output" hidden></output></section>'
+  return back+'<h1>Segurança</h1>'+sessions+connections(methods)+(methods?.local===false?'':local)
 }
 const orderStatus={info_requested:'Aguardando informações',info_provided:'Informações enviadas',requested:'Aguardando profissional',awaiting_payment:'Aguardando pagamento',in_progress:'Em execução',revision_requested:'Revisão solicitada',delivered:'Entrega em análise',disputed:'Em mediação',completed:'Concluído',cancelled:'Cancelado'}
 function orderPage({orders,events,paymentsEnabled,sellerShare,connected,testMode}){
@@ -373,14 +438,17 @@ function orderPage({orders,events,paymentsEnabled,sellerShare,connected,testMode
   const tabs='<nav class="order-tabs" aria-label="Filtrar pedidos">'+[['todos','Todos'],['compras','Minhas compras'],['vendas','Minhas vendas']].map(([value,label])=>'<a href="'+routeLink('pedidos',{tipo:value})+'" '+(value===filter?'aria-current="page"':'')+'>'+label+'</a>').join('')+'</nav>'
   const articles=visible.map(r=>{
     const buyer=r.buyer===user.id
+    const campaign=JSON.parse(r.details||'{}').boost
+    const agreedShare=campaign?.share||sellerShare
     const key=hidden('id',r.id)
     const change=(action,label,description)=>form('order-action',key+hidden('action',action)+(description?area(description,'note',1,4000):hidden('note',label)),label)
     const controls=[]
+    if(!buyer&&campaign)controls.push(note('Venda atribuída ao Boost · campanha '+Number(campaign.campaign)))
     const inWork=r.payment==='paid'&&['revision_requested','in_progress'].includes(r.status)
     const stage=inWork&&r.needs_info?'Aguardando informações':inWork&&buyer&&r.status==='in_progress'?'Aguardando entrega':orderStatus[r.status]
-    if(!buyer && (r.share||sellerShare))controls.push(note('Sua parcela é de '+((r.share||sellerShare)/100).toLocaleString('pt-BR')+'% do valor líquido após as tarifas da Stripe e os impostos incluídos na venda.'))
+    if(!buyer && (r.share||agreedShare))controls.push(note('Sua parcela é de '+((r.share||agreedShare)/100).toLocaleString('pt-BR')+'% do valor líquido após as tarifas da Stripe e os impostos incluídos na venda.'))
     if(r.status==='requested'&&!buyer&&paymentsEnabled&&!connected)controls.push(form('stripe/connect',note('Conecte sua conta e, ao voltar, clique novamente para verificar.'),'Conectar ou verificar Stripe'))
-    if(r.status==='requested'&&!buyer && paymentsEnabled&&connected)controls.push(form('order-action',key+hidden('action','accept')+hidden('note','Condições comerciais aceitas')+hidden('share',sellerShare),'Aceitar solicitação'))
+    if(r.status==='requested'&&!buyer && paymentsEnabled&&connected)controls.push(form('order-action',key+hidden('action','accept')+hidden('note','Condições comerciais aceitas')+hidden('share',agreedShare),'Aceitar solicitação'))
     if(r.status==='requested'&&!buyer && !paymentsEnabled)controls.push(note('Aceite disponível após a configuração da Stripe.'))
     if(['requested','awaiting_payment'].includes(r.status)&&!r.has_checkout)controls.push(change('cancel','Cancelar solicitação','Motivo do cancelamento'))
     if(r.status==='awaiting_payment'&&buyer)controls.push(paymentsEnabled?form('checkout',key,'Pagar com Stripe'):note('O checkout aguarda a configuração da Stripe pela Kyze.'))
@@ -407,31 +475,58 @@ function cards(services) {
   return '<div class="service-grid">'+services.map(s=>{
     const saved=panel?.favorites?.some(f=>f.id===s.id)
     const favorite=user&&panel?'<button class="icon-button" aria-label="'+(saved?'Remover dos favoritos':'Salvar nos favoritos')+'" aria-pressed="'+saved+'" data-favorite="'+s.id+'" data-saved="'+!saved+'">'+icon('heart')+'</button>':''
-    const thumbnail=s.images?.[0]?'<img class="service-card__image" src="'+esc(s.images[0].url)+'" alt="" loading="lazy" decoding="async">':''
-    return '<article class="service-card">'+thumbnail+'<div class="card-top"><span class="pill">'+esc(s.category)+'</span>'+favorite+'</div><h3><a href="/servicos/'+s.id+'">'+esc(s.title)+'</a></h3><p class="body-copy">'+esc(s.description)+'</p><p class="byline">'+esc(s.name)+esc([s.country,s.mode,s.rating?'★ '+Number(s.rating).toFixed(1):''].filter(Boolean).map(v=>' · '+v).join(''))+'</p><div class="price-row"><strong>'+(s.packageCount?'A partir de ':'')+money(s.price)+'</strong><span>'+icon('clock')+s.days+' '+(s.days===1?'dia':'dias')+'</span></div>'+buttonLink('#servico?id='+s.id,'Ver serviço')+(user?'<button class="secondary" data-chat="'+s.id+'">'+icon('chat')+'Conversar</button>':buttonLink('#entrar','Entre para salvar'))+'</article>'
+    const thumbnail=s.images?.[0]?'<img class="service-card__image" src="'+esc(s.images[0].url)+'" alt="" loading="lazy" decoding="async">':'<div class="service-cover" aria-hidden="true"></div>'
+    return '<article class="service-card" data-promo="'+esc(s.proof||'')+'">'+thumbnail+paidLabel(s)+'<div class="card-top"><span class="pill">'+esc(s.category)+'</span>'+favorite+'</div><h3><a href="/servicos/'+s.id+'">'+esc(s.title)+'</a></h3><p class="body-copy">'+esc(s.description)+'</p><p class="byline">'+sellerLink(s)+esc([s.country,s.mode,s.rating?'★ '+Number(s.rating).toFixed(1):'Sem avaliações'].filter(Boolean).map(v=>' · '+v).join(''))+'</p><div class="price-row"><strong>'+'A partir de '+money(s.price)+'</strong><span>'+icon('clock')+s.days+' '+(s.days===1?'dia':'dias')+'</span></div>'+buttonLink('#servico?id='+s.id,'Ver serviço')+(user?'<button class="secondary" data-chat="'+s.id+'">'+icon('chat')+'Conversar</button>':buttonLink('#entrar','Entre para salvar'))+'</article>'
   }).join('')+'</div>'
 }
-function catalog(cat,params) {
+const orbitHero = `<section class="orbit-hero" aria-label="Kyze, serviços de freelancers">
+  <canvas class="orbit-light" aria-hidden="true"></canvas>
+  <h1><span class="orbit-type">KYZE</span> <span class="visually-hidden">Encontre quem faz design, vídeo e tecnologia para seu projeto.</span></h1>
+  <div class="orbit-space">
+    <button type="button" class="orbit-core" aria-label="Girar o cristal. Arraste ou use as setas." disabled>
+      <img width="936" height="936" src="/crystal-poster.webp" alt="" fetchpriority="high" draggable="false">
+    </button>
+  </div>
+  <canvas class="orbit-gl" aria-hidden="true"></canvas>
+  <span class="orbit-cursor" aria-hidden="true">↔</span>
+  <button type="button" class="orbit-skip" hidden>Pular abertura</button>
+  <button type="button" class="orbit-pause" aria-label="Pausar animação" title="Pausar animação" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
+  <div class="orbit-copy">
+    <p>Freelancers de design, vídeo e tecnologia.</p>
+    <div class="orbit-actions">
+      <button type="button" data-browse>Ver serviços <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v17m-7-7 7 7 7-7"/></svg></button>
+      <a href="#profissional">Sou profissional</a>
+    </div>
+  </div>
+  <small class="orbit-fallback" hidden>Visualização estática</small>
+</section>`
+
+function catalog(cat,params,route='catalogo') {
+  const discovering=route==='discover'
   const entries = cat.categories || (categories.length ? categories : featured.map(([value])=>value))
   const q=params.get('q')||'', category=params.get('category')||''
-  const maxPrice=params.get('maxPrice')||'', days=params.get('days')||'', sort=params.get('sort')||''
   const filters=Object.fromEntries([...params].filter(([k,v])=>v&&(Object.hasOwn(filterNames,k)||k.startsWith('attr.'))))
   facets=cat.facets||[]
-  const url = updates => esc(routeLink('catalogo',{...filters,...updates}))
-  const ordering=[['','Relevância'],['recent','Mais recentes'],['price','Menor preço'],['expensive','Maior preço'],['rating','Melhor avaliação'],['popular','Popularidade'],['fast','Menor prazo']]
+  const url = updates => esc(routeLink(locationState().route==='discover'?'discover':'catalogo',{...filters,...updates}))
+  const ordering=[['','Relevância'],['featured','Em destaque'],['recent','Mais recentes'],['price','Menor preço'],['expensive','Maior preço'],['rating','Melhor avaliação'],['popular','Popularidade'],['fast','Menor prazo']]
   const advanced=filtersUI(filters,ordering,panel?.settings)
   const categoryTile = ([value,label,symbol]) => '<a class="category-tile" href="'+url({category:value})+'" '+(category===value?'aria-current="true"':'')+'>'+icon(symbol)+'<span>'+esc(label)+'</span>'+icon('diagonal')+'</a>'
   const finder = '<form id="catalog-search" class="finder" data-action="search"><label class="query">'+icon('search')+'<input list="suggestions" autocomplete="off" name="q" aria-label="Buscar serviço ou profissional" type="search" maxlength="500" value="'+esc(q)+'" placeholder="Qual serviço você procura?"><datalist id="suggestions">'+searchHistory().map(t=>'<option value="'+esc(t)+'"></option>').join('')+'</datalist></label><div class="category-select"><select aria-label="Categoria" name="category"><option value="">Todas as categorias</option>'+options(category,entries)+'</select></div><button>Buscar '+icon('arrow')+'</button>'+advanced+'</form>'
   const filtered=Object.keys(filters).length>0
   const resultTitle = filtered?'Resultados da busca':'Serviços disponíveis'
-  return (filtered?'<h1 class="results-title">Pesquisar serviços</h1>':'<section class="hero"><div class="hero-content"><p class="hero-eyebrow"><span aria-hidden="true"></span> KYZE  /  SERVIÇOS DIGITAIS</p><h1>Encontre quem<br><em>faz acontecer.</em></h1><p>Compare serviços, combine a entrega e contrate o freelancer certo para o seu projeto.</p><a class="hero-cta" href="#profissional">Sou profissional '+icon('arrow')+'</a></div><div class="hero-stage" data-motion="off" aria-hidden="true"><div class="hero-stage__object"><span class="hero-layer layer-back"></span><span class="hero-layer layer-middle"></span><div class="hero-glass"><span class="hero-glass__eyebrow">KYZE  /  FREELANCERS</span><div class="hero-mark"><img src="/simbolo.png" alt=""></div><span class="hero-glass__caption">Do briefing<br><strong>à entrega.</strong></span></div><span class="hero-float hero-float--top">'+icon('design')+' Design gráfico</span><span class="hero-float hero-float--bottom">'+icon('code')+' Desenvolvimento</span></div></div></section>')+finder+
-    (filtered?'':'<section class="categories">'+section('Explore por categoria','<button class="text-button" data-categories aria-expanded="false" aria-controls="all-categories">Ver todas '+icon('arrow')+'</button>')+
+  return (discovering?'<h1 class="results-title">Discover</h1>':filtered?'<h1 class="results-title">Pesquisar serviços</h1>':orbitHero)+finder+
+    (filtered||discovering?'':'<section class="categories">'+section('Explore por categoria','<button class="text-button" data-categories aria-expanded="false" aria-controls="all-categories">Ver todas '+icon('arrow')+'</button>')+
     '<div class="category-grid">'+featured.filter(([value])=>entries.includes(value)).map(categoryTile).join('')+'</div><div id="all-categories" class="all-categories" hidden>'+entries.map(c=>'<a href="'+url({category:c})+'">'+esc(c)+'</a>').join('')+'</div></section>')+
-    '<section class="listings">'+section(resultTitle+(cat.error?'':' <span class="result-count">'+cat.total+'</span>'),filtered?'<a class="text-button" href="#catalogo">Limpar filtros ×</a>':'')+
+    (discovering?spotlight(cat):'')+'<section class="listings">'+section(resultTitle+(cat.error?'':' <span class="result-count">'+cat.total+'</span>'),filtered?'<a class="text-button" href="#'+route+'">Limpar filtros ×</a>':'')+
     (cat.correction?'<p>Resultados para <a href="'+url({q:cat.correction})+'">'+esc(cat.correction)+'</a></p>':'')+
-    (filtered?'<div class="chips">'+Object.entries(filters).map(([k,v])=>'<a class="pill" href="'+url(Object.fromEntries(Object.keys(filters).filter(x=>x===k||k==='category'&&x.startsWith('attr.')).map(x=>[x,''])))+'">'+esc(filterNames[k]||k.slice(5))+' · '+esc(v)+' ×</a>').join('')+'</div>':'')+
+    (cat.inferred?.language||cat.inferred?.fast?'<p class="muted">'+esc([cat.inferred.language?'Idioma do perfil · '+languageLabel(cat.inferred.language):'',cat.inferred.fast?'Menor prazo primeiro':''].filter(Boolean).join(' · '))+'</p>':'')+
+    (filtered?'<div class="chips">'+Object.entries(filters).map(([k,v])=>{
+      const remove=Object.keys(filters).filter(x=>x===k||k==='category'&&x.startsWith('attr.')||k==='country'&&['state','region','city'].includes(x)||k==='state'&&x==='city')
+      const label=(filterNames[k]||k.slice(5))+' · '+filterLabel(k,v,filters,ordering)
+      return '<a class="pill" aria-label="Remover '+esc(label)+'" href="'+url(Object.fromEntries(remove.map(x=>[x,''])))+'">'+esc(label)+' ×</a>'
+    }).join('')+'</div>':'')+
     (cat.error?empty('support','Não foi possível carregar os serviços.',esc(cat.error),'<button data-refresh>Tentar novamente</button>'):cat.services.length?cards(cat.services):filtered?empty('search','Nenhum serviço encontrado','Tente outro termo ou escolha uma categoria diferente.'):empty('bag','O catálogo aguarda os primeiros serviços.','Ofereça seu trabalho na Kyze e prepare seu primeiro anúncio.',buttonLink('#profissional','Oferecer um serviço '+icon('diagonal'))))+
-    '<nav class="pagination" aria-label="Páginas de serviços">'+(cat.page>1?buttonLink(routeLink('catalogo',{...filters,page:cat.page-1}),'Anterior'):'')+(cat.more?buttonLink(routeLink('catalogo',{...filters,page:cat.page+1}),'Próxima página'):'')+'</nav></section>'
+    '<nav class="pagination" aria-label="Páginas de serviços">'+(cat.page>1?buttonLink(routeLink(locationState().route==='discover'?'discover':'catalogo',{...filters,page:cat.page-1}),'Anterior'):'')+(cat.more?buttonLink(routeLink(locationState().route==='discover'?'discover':'catalogo',{...filters,page:cat.page+1}),'Próxima página'):'')+'</nav></section>'
 }
 
 const optional=(label,name,value='',extra='')=>`<label><span class="field-label">${esc(label)}</span><input name="${esc(name)}" value="${esc(value)}" maxlength="180" ${extra}></label>`
@@ -442,19 +537,73 @@ const acceptance=(docs=[],internal=false)=>docs.length?`<div class="agreement"><
 const remember=(k,value)=>{try{if(value==null)localStorage.removeItem('kyze.'+k);else localStorage.setItem('kyze.'+k,value)}catch{}}
 const recalled=k=>{try{return localStorage.getItem('kyze.'+k)||''}catch{return ''}}
 const methodLabel=k=>recalled('method')===k?'<small class="last-method">Último acesso</small>':''
-const brandArt=`<div class="auth-art" aria-hidden="true"><img src="/simbolo.png" alt=""><div><span>KYZE / SERVIÇOS DIGITAIS</span><strong>Do briefing<br>à entrega.</strong></div></div>`
+function authLayout(mode,title,description,body){
+  const headline={login:'Do briefing<br>à entrega.',signup:'Do primeiro contato<br>ao projeto.',recover:'De volta aos<br>seus projetos.'}[mode]
+  return `<div class="auth-layout" data-mode="${mode}">
+    <aside class="auth-art" aria-hidden="true"><div class="auth-fold"></div>
+      <img src="/logo.png" alt=""><div class="auth-copy"><span>Kyze &nbsp; / &nbsp; Serviços digitais</span><strong>${headline}</strong></div>
+    </aside>
+    <div class="auth-stage"><div class="auth-tools"><a class="back" href="#catalogo">${icon('back')}Explorar serviços</a></div>
+      <section class="auth-form" aria-labelledby="access-title">
+        <div class="auth-title"><h1 id="access-title" tabindex="-1">${title}</h1><p>${description}</p></div>
+        ${body}
+        <small class="auth-legal">${legalLink('privacidade','Privacidade')}<span aria-hidden="true">·</span>${legalLink('termos','Termos de uso')}</small>
+      </section>
+    </div></div>`
+}
+// Os modelos usam esc() para dados. Antes de anexá-los ao DOM, só mantemos
+// elementos da interface e destinos de navegação que a aplicação oferece.
+const allowedTags=new Set(('path circle rect svg option label span input textarea form button div h2 h3 p a fieldset legend strong small img section h1 article details summary output nav select canvas datalist br aside dialog ol li dl dt dd header time tr th td table caption thead tbody em b ul hr h4 progress').split(' '))
+function viewFragment(content){
+  const tree=document.createRange().createContextualFragment(content)
+  for(const node of tree.querySelectorAll('*')){
+    if(!allowedTags.has(node.localName)){node.remove();continue}
+    // Um campo de formulário chamado "attributes" pode ocultar a coleção do elemento.
+    for(const name of Element.prototype.getAttributeNames.call(node)){
+      if(/^(?:on|style$|srcdoc$|srcset$|action$|formaction$|xlink:|ping$)/i.test(name)){
+        Element.prototype.removeAttribute.call(node,name)
+      }else if(name==='href'||name==='src'){
+        const value=Element.prototype.getAttribute.call(node,name)
+        const local=/^\/(?![\\/])/.test(value)&&!/[\\\u0000-\u001f]/.test(value)
+        const link=name==='href'&&(value.startsWith('#')||/^mailto:[^?&\s]+@[^?&\s]+$/i.test(value))
+        const image=name==='src'&&/^data:image\/(?:jpeg|png|webp);base64,/.test(value)
+        const external=node.localName==='a'&&name==='href'&&node.classList.contains('external')&&/^https?:\/\//i.test(value)
+        if(!external&&!local&&!link&&!image)Element.prototype.removeAttribute.call(node,name)
+      }
+    }
+    if(node.localName==='a'&&node.target==='_blank')node.rel='noopener noreferrer nofollow'
+  }
+  return tree
+}
+function mountPage(content){
+  const previous=main.querySelector?.('.auth-layout')
+  if(!previous||!content.startsWith('<div class="auth-layout"')){
+    main.replaceChildren(viewFragment(content))
+    return false
+  }
+  const next=viewFragment(content).firstElementChild
+  const changed=previous.dataset.mode!==next.dataset.mode
+  previous.dataset.mode=next.dataset.mode
+  for(const part of ['.auth-copy','.auth-form'])previous.querySelector(part).replaceWith(next.querySelector(part))
+  return changed
+}
 function auth(register,target,access={}){
   const params=locationState().params,next={next:target},flow=access.pending
   const email=input('E-mail','email','email','autocomplete="username" placeholder="voce@exemplo.com"')
   const signup=flow?!flow.registered:register
-  const fields=signup?input('Nome público','name','text','autocomplete="nickname" minlength="2" maxlength="60"')+(flow?'':email)+input('Senha','password','password','autocomplete="new-password" minlength="12" maxlength="128" aria-describedby="password-help"')+'<small id="password-help">Use pelo menos 12 caracteres.</small>'+acceptance(access.docs):flow?'':email+input('Senha','password','password','autocomplete="current-password"')
-  const social=(access.providers||[]).filter(p=>p==='apple'||p==='google').map(p=>`<a class="provider ${p}" href="/api/identity/${p}/start"><span>Continuar com ${p==='apple'?'Apple':'Google'}</span>${methodLabel(p)}${icon('diagonal')}</a>`).join('')
+  const credentials=email+input('Senha','password','password','autocomplete="new-password" minlength="12" maxlength="128" aria-describedby="password-help"')+'<small id="password-help">Use pelo menos 12 caracteres.</small>'
+  const fields=signup?input('Nome público','name','text','autocomplete="nickname" minlength="2" maxlength="60"')+(flow?'':credentials)+acceptance(access.docs):flow?'':email+input('Senha','password','password','autocomplete="current-password"')
+  const providers=(access.providers||[]).filter(p=>p==='apple'||p==='google')
+  const suffix=target&&target!=='painel'&&!target.includes('convite')?'?next='+encodeURIComponent(target):''
+  const social=providers.map(p=>`<a class="provider ${p}" href="/api/identity/${p}/start${suffix}">${providerIcon(p)}<span>Continuar com ${providerName(p)}</span>${methodLabel(p)}</a>`).join('')
+  const setup=access.setup&&!providers.includes('google')?'<small>O acesso com Google ainda não foi configurado neste ambiente.</small>':''
   const mail=form(flow?'auth/social':register?'auth/register':'auth/login',fields,signup?'Criar minha conta':flow?'Confirmar entrada com '+(flow.provider==='apple'?'Apple':'Google'):'Entrar')
-  return `<div class="auth-layout">${brandArt}<section class="auth-form"><a class="back" href="#catalogo">${icon('back')}Explorar serviços</a><h1>${signup?'Criar conta':'Entrar na Kyze'}</h1>
+  const description=flow?'Confira os dados antes de continuar.':signup?'Use uma só conta para contratar e oferecer serviços.':'Acompanhe seus pedidos, conversas e propostas.'
+  return authLayout(signup?'signup':'login',signup?'Criar conta':'Entrar na Kyze',description,`
     ${params.get('erro')?'<p role="alert">O provedor não confirmou a entrada. Tente novamente ou use seu e-mail.</p>':''}
-    ${flow?mail:social+(register&&!social?mail:`<details class="email-method" ${register?'open':''}><summary class="provider">${icon('mail')}Continuar com e-mail${methodLabel('email')}</summary>${mail}${register?'':'<a href="#recuperar">Recuperar acesso</a>'}</details>`)+`
+    ${flow?note('Identidade confirmada com '+providerName(flow.provider)+'.')+mail+form('access-cancel','','Usar outro método'):social+setup+(register&&!social?mail:`<details class="email-method"><summary class="provider">${icon('mail')}Continuar com e-mail${methodLabel('email')}</summary>${mail}${register?'':'<a href="'+esc(routeLink('recuperar',next))+'">Recuperar acesso</a>'}</details>`)+`
     <p>${register?'Já tem uma conta?':'Sua primeira vez aqui?'} <a href="${esc(routeLink(register?'entrar':'cadastro',next))}">${register?'Entrar':'Criar conta'}</a></p>`}
-    <small>${legalLink('privacidade','Privacidade')} · ${legalLink('termos','Termos de uso')}</small></section></div>`
+    `)
 }
 const modes=[['remoto','Remoto'],['presencial','Presencial']]
 const avail=[['livre','Disponível'],['ocupado','Agenda cheia']]
@@ -463,7 +612,34 @@ const subdivisions={BR:'AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ
 const codes='BR PT US AD AE AF AG AI AL AM AO AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW'.split(' ')
 const countryNames=new Intl.DisplayNames(['pt-BR'],{type:'region'})
 const countryOptions=codes.map(k=>[k,countryNames.of(k)])
-const stateField=(country,state)=>subdivisions[country]?selectField('Estado ou divisão','state',subdivisions[country].split(' '),state,'Todas'):optional('Estado ou divisão (código)','state',state,'placeholder="SP"')
+const divisionNames={
+  BR:'Acre|Alagoas|Amapá|Amazonas|Bahia|Ceará|Distrito Federal|Espírito Santo|Goiás|Maranhão|Mato Grosso|Mato Grosso do Sul|Minas Gerais|Pará|Paraíba|Paraná|Pernambuco|Piauí|Rio de Janeiro|Rio Grande do Norte|Rio Grande do Sul|Rondônia|Roraima|Santa Catarina|São Paulo|Sergipe|Tocantins',
+  PT:'Aveiro|Beja|Braga|Bragança|Castelo Branco|Coimbra|Évora|Faro|Guarda|Leiria|Lisboa|Portalegre|Porto|Santarém|Setúbal|Viana do Castelo|Vila Real|Viseu|Açores|Madeira',
+  US:'Alabama|Alasca|Arizona|Arkansas|Califórnia|Colorado|Connecticut|Delaware|Distrito de Colúmbia|Flórida|Geórgia|Havaí|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|Nova Hampshire|Nova Jersey|Novo México|Nova York|Carolina do Norte|Dakota do Norte|Ohio|Oklahoma|Oregon|Pensilvânia|Rhode Island|Carolina do Sul|Dakota do Sul|Tennessee|Texas|Utah|Vermont|Virgínia|Washington|Virgínia Ocidental|Wisconsin|Wyoming'
+}
+const divisions=Object.fromEntries(Object.entries(subdivisions).map(([code,values])=>{
+  const names=divisionNames[code].split('|')
+  return [code,values.split(' ').map((v,i)=>[v,names[i]+' ('+v+')'])]
+}))
+const byRegion={Norte:'AC AP AM PA RO RR TO',Nordeste:'AL BA CE MA PB PE PI RN SE','Centro-Oeste':'DF GO MT MS',Sudeste:'ES MG RJ SP',Sul:'PR RS SC'}
+function stateField(country,state,region=''){
+  if(!Object.hasOwn(divisions,country))return ''
+  const entries=country==='BR'&&Object.hasOwn(byRegion,region)?divisions.BR.filter(([v])=>byRegion[region].split(' ').includes(v)):divisions[country]
+  return selectField(country==='BR'?'Estado':'Estado ou divisão','state',entries,state,'Todos')
+}
+function filterLabel(key,value,v,ordering){
+  const choices={country:countryOptions,market:countryOptions,mode:modes,availability:avail,sort:ordering,state:divisions[v.country]}
+  if(key==='verified')return 'Com verificação'
+  if(!Object.hasOwn(choices,key)||!Array.isArray(choices[key]))return value
+  const name=choices[key].find(([id])=>value===id)?.[1]
+  if(!name)return value
+  return ['country','market'].includes(key)?name+' ('+value+')':name
+}
+const languageLabel=name=>({ingles:'Inglês',portugues:'Português',frances:'Francês',alemao:'Alemão',japones:'Japonês'})[name]||name
+function countryFilter(label,key,selected){
+  return '<div class="country-field"><span>'+label+'</span><select data-native data-country aria-label="'+label+'" name="'+key+'"><option value="">Todos os países</option>'+
+    countryOptions.map(([code,name])=>'<option value="'+code+'" '+(code===selected?'selected':'')+'>'+esc(name)+'</option>').join('')+'</select></div>'
+}
 const geo=(v={})=>selectField('País de residência','country',countryOptions,v.country,'Todos os países')+'<div data-subdivisions>'+stateField(v.country,v.state)+'</div>'+optional('Idiomas','languages',v.languages,'placeholder="Português"')
 function dynamicFields(facets,category,values={},prefix='attr.'){
   return (facets?.find(x=>x.name===category)?.attributes||[]).filter(k=>prefix==='attr.'||k!=='Revisões').map(k=>optional(k,prefix+k,values[prefix+k])).join('')
@@ -471,21 +647,94 @@ function dynamicFields(facets,category,values={},prefix='attr.'){
 let facets=[],suggestTimer,messageTimer,suggestGeneration=0
 const filterNames={q:'Busca',category:'Categoria',maxPrice:'Até R$',minPrice:'A partir de R$',days:'Prazo máximo',sort:'Ordem',country:'Residência',state:'Estado',region:'Região',market:'Atende',mode:'Modalidade',languages:'Idioma',availability:'Agenda',specialty:'Especialidade',subcategory:'Subcategoria',rating:'Nota mínima',verified:'Verificação',area:'Área de atuação',city:'Cidade',international:'Internacional'}
 function filtersUI(v,ordering,preferred){
-  return `<details class="search-settings"><summary>${icon('filters')}Filtros e ordenação${icon('chevron')}</summary><div class="filter-grid">
+  const count=Object.keys(v).filter(k=>!['q','category'].includes(k)).length
+  const more=Object.keys(v).some(k=>k.startsWith('attr.')||['specialty','subcategory','mode','availability','area','verified','international'].includes(k))
+  return `<details class="search-settings"><summary aria-haspopup="dialog">${icon('filters')}Filtros e ordenação${count?' ('+count+')':''}${icon('chevron')}</summary>
+    <dialog class="catalog-filters" aria-labelledby="filter-title">
+    <div class="filter-header"><h2 id="filter-title">Filtros e ordenação</h2><button type="button" class="secondary" data-close-filters aria-label="Fechar filtros">×</button></div>
+    <div class="filter-scroll">
+    <div class="filter-grid">
     ${selectField('Ordenar por','sort',ordering,v.sort,null)}
-    ${optional('Preço mínimo (R$)','minPrice',v.minPrice,'type="number" min="1" max="1000000"')}
-    ${optional('Preço máximo (R$)','maxPrice',v.maxPrice,'type="number" min="1" max="1000000"')}
-    ${optional('Prazo máximo (dias)','days',v.days,'type="number" min="1" max="365"')}
     ${selectField('Nota mínima','rating',['5','4','3','2','1'],v.rating)}
+    ${optional('Preço mínimo (R$)','minPrice',v.minPrice,'type="number" min="0.01" step="0.01" max="1000000" inputmode="decimal"')}
+    ${optional('Preço máximo (R$)','maxPrice',v.maxPrice,'type="number" min="0.01" step="0.01" max="1000000" inputmode="decimal"')}
+    ${optional('Prazo máximo (dias)','days',v.days,'type="number" min="1" max="365"')}
+    ${optional('Idiomas','languages',v.languages,'placeholder="Português, inglês"')}
+    </div><h3>Localização</h3>
+    <p class="muted">Para trabalho remoto, escolha onde precisa do serviço. O profissional pode morar em outro país.</p>
+    <div class="filter-grid">
+    ${countryFilter('País atendido','market',v.market)}${countryFilter('País de residência','country',v.country)}
+    <div data-region ${v.country==='BR'?'':'hidden'}>${selectField('Região do Brasil','region',regions,v.region)}</div>
+    <div data-subdivisions>${stateField(v.country,v.state,v.region)}</div>
+    ${optional('Cidade publicada','city',v.city)}${selectField('Modalidade','mode',modes,v.mode)}
+    </div>
+    <button type="button" class="text-button" aria-expanded="${more}" aria-controls="filter-extra" data-more-filters>Filtros avançados ${icon('chevron')}</button>
+    <div id="filter-extra" class="filter-grid" ${more?'':'hidden'}>
     ${optional('Subcategoria','subcategory',v.subcategory)}${optional('Especialidade','specialty',v.specialty)}
-    ${selectField('Disponibilidade','availability',avail,v.availability)}${selectField('Modalidade','mode',modes,v.mode)}
-    ${selectField('País atendido','market',countryOptions,v.market,'Todos os países')}${geo(v)}
-    ${selectField('Região do Brasil','region',regions,v.region)}${optional('Cidade publicada','city',v.city)}
+    ${selectField('Disponibilidade','availability',avail,v.availability)}${selectField('Perfil','verified',[['sim','Com verificação']],v.verified)}
     ${optional('Área de atuação','area',v.area)}${selectField('Atende no exterior','international',[['sim','Sim']],v.international)}
-    ${selectField('Perfil','verified',[['sim','Com verificação']],v.verified)}
     <div class="filter-grid dynamic" data-attributes>${dynamicFields(facets,v.category,v)}</div></div>
-    <p class="muted">A relevância considera o texto e a especialidade. Agenda, avaliações, prazo e preço ajudam no desempate. Popularidade considera pedidos pagos e concluídos.</p>
-    <div class="actions-row"><button type="submit">Aplicar filtros</button><a href="#catalogo">Limpar filtros</a>${preferred?.country?buttonLink(routeLink('catalogo',{...v,market:preferred.country,country:preferred.preference==='nacional'?preferred.country:'',state:preferred.preference==='nacional'?preferred.state:'',languages:preferred.languages,international:preferred.preference==='internacional'?'sim':''}),'Usar preferências'):''}</div></details>`
+    ${preferred?.country?buttonLink(routeLink(locationState().route==='discover'?'discover':'catalogo',{...v,market:preferred.country,country:preferred.preference==='nacional'?preferred.country:'',state:preferred.preference==='nacional'?preferred.state:'',region:'',city:'',languages:preferred.languages,international:preferred.preference==='internacional'?'sim':''}),'Usar preferências'):''}
+    </div>
+    <div class="actions-row"><a href="${esc(routeLink(locationState().route==='discover'?'discover':'catalogo',{q:v.q,category:v.category}))}" data-clear-filters>Limpar filtros</a><button type="submit">Aplicar filtros</button></div>
+    </dialog></details>`
+}
+function mountFilters(){
+  const dialog=main.querySelector?.('.catalog-filters')
+  if(!dialog)return ()=>{}
+  const details=dialog.parentElement,form=dialog.closest('form'),fields=form.elements
+  const trigger=details.querySelector('summary')
+  const more=dialog.querySelector('[data-more-filters]')
+  const extra=dialog.querySelector('#filter-extra')
+  const refreshStates=()=>{
+    const state=fields.state?.value||''
+    form.querySelector('[data-subdivisions]').replaceChildren(viewFragment(stateField(fields.country.value,state,fields.region.value)))
+    if(fields.state?.value!==state)fields.city.value=''
+  }
+  fields.region.onchange=refreshStates
+  const validate=()=>fields.maxPrice.setCustomValidity(
+    fields.minPrice.value&&fields.maxPrice.value&&fields.minPrice.valueAsNumber>fields.maxPrice.valueAsNumber?'O preço máximo deve ser igual ou maior que o mínimo.':'')
+  fields.minPrice.oninput=fields.maxPrice.oninput=validate
+  let cleanup,initial
+  trigger.onclick=event=>{
+    event.preventDefault()
+    if(dialog.open)return
+    initial=Object.fromEntries(new FormData(form))
+    if(!cleanup){
+      dialog.querySelectorAll('[data-country]').forEach(select=>select.removeAttribute('data-native'))
+      cleanup=enhanceSelects(dialog)
+    }
+    details.open=true
+    dialog.returnValue=''
+    dialog.showModal()
+    dialog.querySelector('.filter-scroll').scrollTop=0
+  }
+  more.onclick=()=>{
+    extra.hidden=!extra.hidden
+    more.setAttribute('aria-expanded',String(!extra.hidden))
+    if(!extra.hidden)extra.scrollIntoView({block:'nearest'})
+  }
+  dialog.querySelector('[data-close-filters]').onclick=()=>dialog.close()
+  dialog.querySelector('[data-clear-filters]').onclick=()=>dialog.close()
+  dialog.onclick=event=>{
+    if(event.target===dialog&&event.clientX<dialog.getBoundingClientRect().left)dialog.close()
+  }
+  dialog.onclose=()=>{
+    if(!dialog.isConnected)return
+    details.open=false
+    if(dialog.returnValue!=='apply'){
+      for(const key of ['market','country']){
+        fields[key].value=initial[key]||''
+        fields[key].dispatchEvent(new Event('change'))
+      }
+      fields.region.value=initial.region||''
+      refreshStates()
+      for(const field of dialog.querySelectorAll('[name]'))field.value=initial[field.name]||''
+      validate()
+    }
+    trigger.focus({preventScroll:true})
+  }
+  return ()=>{cleanup?.();dialog.onclose=null;if(dialog.open)dialog.close()}
 }
 function profileFields(p){
   const v=panel.info||{}
@@ -603,7 +852,7 @@ function professional() {
     const duplicate=form('service-action',hidden('id',s.id)+hidden('action','duplicate'),'Duplicar anúncio')
     if(s.submitted)return note('Em análise. Você verá aqui o resultado da revisão.')+duplicate
     if(s.status==='draft')return (s.reviewState==='rejected'?note('Análise recusada: '+esc(s.reviewNote||'Revise os dados e envie novamente.')):'')+editor(s)+form('submit-service',hidden('id',s.id),'Enviar para publicação')+form('service-action',hidden('id',s.id)+hidden('action','delete'),'Excluir rascunho')+duplicate
-    if(s.status==='published')return '<p>'+esc(s.description)+'</p><div class="two-fields">'+form('service-action',hidden('id',s.id)+hidden('action','pause'),'Pausar anúncio')+duplicate+'</div>'
+    if(s.status==='published')return promotion(s)+'<p>'+esc(s.description)+'</p><div class="two-fields">'+form('service-action',hidden('id',s.id)+hidden('action','pause'),'Pausar anúncio')+duplicate+'</div>'
     if(s.status==='archived')return '<p>'+esc(s.description)+'</p><div class="two-fields">'+form('service-action',hidden('id',s.id)+hidden('action','republish'),'Republicar anúncio')+form('service-action',hidden('id',s.id)+hidden('action','delete'),'Excluir anúncio')+duplicate+'</div>'
     return '<p>'+esc(s.description)+'</p>'
   }
@@ -617,9 +866,10 @@ function inbox(threads,active,history) {
   const conversation=active?section(esc(active.title),'<button class="text-button" data-refresh>Atualizar</button>')+note(esc(active.participant))+(locationState().params.has('before')?buttonLink(routeLink('mensagens',{thread:active.id}),'Voltar às recentes'):'')+(history.more?buttonLink(routeLink('mensagens',{thread:active.id,before:history.messages[0].id}),'Mensagens anteriores'):'')+history.messages.map((m,i)=>(m.created.slice(0,10)!==history.messages[i-1]?.created.slice(0,10)?'<h3 class="day">'+esc(localDate(m.created).split(',')[0])+'</h3>':'')+'<div class="bubble message '+(m.mine?'outgoing':'incoming')+'"><strong>'+(m.mine?'Você':esc(m.name))+'</strong><p>'+esc(m.body)+'</p><small>'+esc(localDate(m.created))+'</small>'+filesUI(m.files)+(m.mine?'':reportLink('Mensagem #'+m.id))+'</div>').join('')+'<small>Evite pagamentos externos e nunca envie senhas. '+legalLink('sigilo','Confidencialidade')+'</small>'+form('messages','<input type="hidden" name="thread" value="'+active.id+'">'+area('Sua mensagem','body',1,4000)+'<label>Imagem opcional · até 500 KB<input type="file" data-file accept="image/png,image/jpeg,image/webp"></label><img hidden class="attachment-preview" alt="Prévia do anexo">','Enviar mensagem'):empty('chat','Selecione uma conversa')
   return back+'<h1>Mensagens</h1>'+(threads.length?'<div class="inbox"><aside class="surface">'+section('Conversas')+'<label>Pesquisar conversas<input type="search" data-filter=".thread"></label>'+links+'</aside><section class="surface">'+conversation+'</section></div>':empty('chat','Você ainda não tem conversas.','Abra um serviço no catálogo para falar com o profissional.',buttonLink('#catalogo','Explorar serviços '+icon('arrow'))))
 }
-const privateRoutes = ['privacidade','avisos','denuncia','governanca','painel','profissional','atendimento','mensagens','pedidos','seguranca','favoritos','equipe']
-const titles = {legal:'Central jurídica',sobre:'Sobre a Kyze',ajuda:'Central de ajuda',privacidade:'Privacidade',avisos:'Notificações',denuncia:'Denunciar',governanca:'Jurídico e governança',erro:'Página não encontrada',pedidos:'Pedidos',servico:'Serviço',seguranca:'Segurança',recuperar:'Recuperar conta',catalogo:'Explorar',entrar:'Entrar',cadastro:'Criar conta',painel:'Minha conta',profissional:'Área profissional',atendimento:'Atendimento',mensagens:'Mensagens',favoritos:'Favoritos',equipe:'Equipe Kyze'}
+const privateRoutes = ['editar-perfil','privacidade','avisos','denuncia','governanca','painel','profissional','atendimento','mensagens','pedidos','seguranca','favoritos','equipe']
+const titles = {discover:'Discover',perfil:'Perfil','editar-perfil':'Editar perfil',legal:'Central jurídica',sobre:'Sobre a Kyze',ajuda:'Central de ajuda',privacidade:'Privacidade',avisos:'Notificações',denuncia:'Denunciar',governanca:'Jurídico e governança',erro:'Página não encontrada',pedidos:'Pedidos',servico:'Serviço',seguranca:'Segurança',recuperar:'Recuperar conta',catalogo:'Explorar',entrar:'Entrar',cadastro:'Criar conta',painel:'Minha conta',profissional:'Área profissional',atendimento:'Atendimento',mensagens:'Mensagens',favoritos:'Favoritos',equipe:'Equipe Kyze'}
 function locationState(){
+  if(!location.hash&&location.pathname?.startsWith('/@'))return {route:'perfil',params:new URLSearchParams(location.search)}
   const [route,query=''] = location.hash.slice(1).split('?')
   return {route:Object.hasOwn(titles,route)?route:route?'erro':'catalogo', params:new URLSearchParams(query)}
 }
@@ -651,7 +901,7 @@ function scheduleTeamPoll(){
   const {route}=locationState()
   if(route!=='equipe'||!teamAccess?.staff?.authenticated||!teamAccess.staff.permissions?.includes('moderation.queue')||teamUiState.view!=='tickets')return
   teamPollTimer=globalThis.setTimeout(async()=>{
-    if(document.hidden){scheduleTeamPoll();return}
+    if(document.hidden||teamUiState.opening){scheduleTeamPoll();return}
     const editing=main.querySelector('.team-admin :focus')
     const hasDraft=[...main.querySelectorAll('.team-admin input:not([type="hidden"]),.team-admin textarea')].some(field=>field.value.trim()&&field.value!==field.defaultValue&&!field.matches('[data-ticket-search]'))
     if(editing||hasDraft){scheduleTeamPoll();return}
@@ -673,11 +923,12 @@ function navigation(route){
     ['painel','grid','Início'],[freelancer?'pedidos?tipo=vendas':'pedidos?tipo=compras','bag',freelancer?'Vendas':'Compras'],['mensagens','chat','Mensagens'],
     ['profissional','design','Profissional'],['catalogo','search','Explorar'],['favoritos','heart','Favoritos'],['seguranca','user','Segurança'],['atendimento','support','Ajuda']
   ]:[['catalogo','search','Explorar'],['profissional','design','Profissional'],['mensagens','chat','Mensagens'],['painel','user','Conta'],['pedidos','bag','Pedidos'],['atendimento','support','Ajuda']]
-  dock.hidden=route==='equipe'||!!user?.must_change_password
+  items.splice(1,0,['discover','grid','Discover'])
+  dock.hidden=route==='equipe'||!!user?.must_change_password||(!user&&(privateRoutes.includes(route)||['entrar','cadastro','recuperar'].includes(route)))
   document.documentElement.dataset.panel=privateArea&&!dock.hidden?'true':'false'
   closeDock()
   const link=([path,symbol,label])=>'<a href="#'+path+'" title="'+label+'" '+(route===path.split('?')[0]?'aria-current="page"':'')+'>'+icon(symbol)+'<span>'+label+'</span></a>'
-  dock.innerHTML='<div class="dock-core">'+items.slice(0,3).map(link).join('')+'<button type="button" aria-label="Alternar atalhos" aria-expanded="false" aria-controls="dock-more">'+icon('menu')+'<span>Menu</span></button></div><div id="dock-more">'+items.slice(3).map(link).join('')+'</div>'
+  dock.replaceChildren(viewFragment('<div class="dock-core">'+items.slice(0,3).map(link).join('')+'<button type="button" aria-label="Alternar atalhos" aria-expanded="false" aria-controls="dock-more">'+icon('menu')+'<span>Menu</span></button></div><div id="dock-more">'+items.slice(3).map(link).join('')+'</div>'))
 }
 dock?.addEventListener('click',event=>{
   const button=event.target.closest('button')
@@ -728,23 +979,30 @@ function enhancePage(route,params,current){
   if(search)search.oninput=()=>{
     clearTimeout(suggestTimer)
     const seq=++suggestGeneration,q=search.value.trim()
-    if(q.length<2){search.list.innerHTML=searchHistory().map(t=>'<option value="'+esc(t)+'"></option>').join('');return}
+    if(q.length<2){search.list.replaceChildren(...searchHistory().map(t=>new Option(t,t)));return}
     suggestTimer=setTimeout(async()=>{
-      try{const data=await api('catalog?'+new URLSearchParams({q}))
-        if(seq===suggestGeneration)search.list.innerHTML=[data.correction,...(data.suggestions||[])].filter(Boolean).map(t=>'<option value="'+esc(t)+'"></option>').join('')
-      }catch{if(seq===suggestGeneration)search.list.innerHTML=''}
+      try{const filters=new URLSearchParams(new FormData(search.form))
+        for(const k of [...filters.keys()])if(!filters.get(k))filters.delete(k)
+        filters.set('q',q)
+        const data=await api('catalog?'+filters)
+        if(seq===suggestGeneration)search.list.replaceChildren(...[data.correction,...(data.suggestions||[])].filter(t=>typeof t==='string'&&t).map(t=>new Option(t,t)))
+      }catch{if(seq===suggestGeneration)search.list.replaceChildren()}
     },320)
   }
   for(const el of main.querySelectorAll('[data-filter]'))el.oninput=()=>{
     for(const row of main.querySelectorAll(el.dataset.filter))row.hidden=!row.textContent.toLowerCase().includes(el.value.trim().toLowerCase())
   }
   for(const el of main.querySelectorAll('[name=country]'))el.onchange=()=>{
-    el.form.querySelector('[data-subdivisions]').innerHTML=stateField(el.value,'')
-    if(el.form.elements.region)el.form.elements.region.value=''
+    el.form.querySelector('[data-subdivisions]').replaceChildren(viewFragment(stateField(el.value,'')))
+    if(el.form.elements.region){
+      el.form.elements.region.value=''
+      el.form.querySelector('[data-region]').hidden=el.value!=='BR'
+      el.form.elements.city.value=''
+    }
   }
   for(const el of main.querySelectorAll('select[name=category]'))el.addEventListener('change',()=>{
     const target=el.form.querySelector('[data-attributes]')
-    if(target)target.innerHTML=dynamicFields(route==='profissional'?panel.facets:facets,el.value,{},route==='profissional'?'spec.':'attr.')
+    if(target)target.replaceChildren(viewFragment(dynamicFields(route==='profissional'?panel.facets:facets,el.value,{},route==='profissional'?'spec.':'attr.')))
   })
   for(const file of main.querySelectorAll('[data-file]'))file.onchange=async()=>{
     const img=file.form.querySelector('img')
@@ -773,7 +1031,7 @@ function enhancePage(route,params,current){
   }
 }
 
-async function render() {
+async function render({afterLogin=false}={}) {
   globalThis.clearTimeout?.(teamPollTimer)
   globalThis.clearTimeout?.(messageTimer)
   globalThis.clearTimeout?.(suggestTimer)
@@ -783,30 +1041,58 @@ async function render() {
   cleanupMotion()
   cleanupMotion = () => {}
   const current=++version
-  const {route,params}=locationState()
+  let {route,params}=locationState()
   main.setAttribute('aria-busy','true')
+  document.documentElement.dataset.session='loading'
   try {
-    const publicCatalog = route === 'catalogo'
-    const session = api('me')
+    const publicCatalog = ['catalogo','discover'].includes(route)
+    if(route==='discover'&&main.dataset.view!=='discover')main.replaceChildren(viewFragment('<h1>Discover</h1><div class="service-grid" role="status" aria-label="Carregando serviços">'+ '<div class="loading-card"></div>'.repeat(6)+'</div>'))
+    const session = api('me').then(me=>{
+      if(!Object.hasOwn(me,'user'))throw Error('Não foi possível confirmar sua sessão.')
+      if(current===version)updateSession(me.user,me.session)
+      return me
+    }).catch(error=>{
+      if(current===version)updateSession(null,error.status===401?'expired':'unavailable')
+      if(!publicCatalog||afterLogin)throw error
+      return {user:null}
+    })
     const [me,cat,entry] = await Promise.all([
-      publicCatalog ? session.catch(()=>({user:null})) : session,
+      session,
       publicCatalog ? loadCatalog(params)
         : route==='profissional' && !categories.length ? api('categories') : null,
-      ['entrar','cadastro'].includes(route)?api('access-options'):null
+      ['entrar','cadastro'].includes(route)?api('access-options').catch(error=>({error})):null
     ])
+    if(current!==version)return
+    if(afterLogin&&!me.user)throw Object.assign(Error('Não foi possível manter sua sessão. Confira se os cookies estão permitidos e entre novamente.'),{status:401})
+    if(me.user&&['entrar','cadastro','recuperar'].includes(route)){
+      history.replaceState(null,'','#'+destination(route,params))
+      return await render({afterLogin})
+    }
     let account=null, access={}
     if(me.user&&!me.user.must_change_password){
       if(publicCatalog||route==='servico') account=await api('favorite-ids').catch(()=>null)
-      else if(route==='painel')access=await api('team/access').catch(()=>({}))
+      else if(route==='painel'&&!me.user.restricted)access=await api('team/access').catch(error=>{
+        if(error.status===401)throw error
+        return {}
+      })
       else if(route==='equipe')access=await api('team/access')
       if(['painel','favoritos','profissional','atendimento'].includes(route))account=await api('panel?view='+(['profissional','atendimento'].includes(route)?route:'painel'))
     }
     if(current!==version)return
-    user=me.user; panel=account; teamAccess=access
+    panel=account; teamAccess=access
     if(cat?.categories)categories=cat.categories
     let content
     if(user?.must_change_password)content='<section class="surface forced-password"><h1>Crie sua nova senha</h1><p>Para acessar o painel, substitua a senha temporária.</p>'+form('change-password',input('Senha temporária','password','password','autocomplete="current-password"')+input('Nova senha','newPassword','password','minlength="12" maxlength="128" autocomplete="new-password"'),'Salvar e continuar')+'</section>'
-    else if(route==='catalogo') content=catalog(cat,params)
+    else if(publicCatalog)content=catalog(cat,params,route)
+    else if(route==='perfil'){
+      const p=await api('profile?username='+encodeURIComponent(location.pathname.slice(2))+'&page='+encodeURIComponent(params.get('page')||1))
+      if(current!==version)return
+      content=publicProfile(p,params)
+    }else if(route==='editar-perfil'&&user){
+      account=await api('profile')
+      if(current!==version)return
+      content=profileEditor(account)
+    }
     else if(route==='servico'){
       const details=await api('service?id='+encodeURIComponent(params.get('id')||''))
       if(current!==version)return
@@ -819,12 +1105,13 @@ async function render() {
     }
     else if(!user){
       const access=entry||await api('access-options')
+      if(access.error)throw access.error
       content=auth(route==='cadastro',destination(route,params),access)
     }
     else if(route==='seguranca'){
-      const {others}=await api('session-count')
+      const {others,methods}=await api('session-count')
       if(current!==version)return
-      content=securityPage(others)
+      content=securityPage(others,methods)
     }
     else if(route==='pedidos'){
       const orders=await api('orders')
@@ -858,10 +1145,7 @@ async function render() {
     const robots=document.head?.querySelector?.('meta[name=robots]')
     if(robots)robots.content=privateRoutes.includes(route)||['entrar','cadastro','recuperar','erro'].includes(route)?'noindex,nofollow':'index,follow'
     document.title=(privateRoutes.includes(route)&&!user?'Entrar':titles[route])+' · Kyze'
-    document.querySelector('#account').textContent=user?'Minha conta':'Entrar'
-    document.querySelector('#orders-nav').hidden=!user
     const favoritesLink=document.querySelector('#favorites-nav')
-    favoritesLink.hidden=!user
     if(user){
       const count=account?.favorites?.length||0
       favoritesLink.setAttribute('aria-label',count?'Favoritos, '+count+' serviços salvos':'Favoritos')
@@ -882,27 +1166,63 @@ async function render() {
         '<span aria-hidden="true">/</span><span aria-current="page">'+esc(titles[route])+'</span></nav>'
       content=trail+content.slice(back.length)
     }
-    main.innerHTML=content
+    if(user?.restricted&&route==='painel')content='<p role="status">Sua conta está com acesso restrito. <a href="#privacidade">Consultar e pedir revisão</a></p>'+content
+    if(route==='painel'&&user&&!user.must_change_password)content=buttonLink('#editar-perfil','Editar perfil público')+content
+    const authChanged=mountPage(content)
+    if(route==='editar-perfil'&&user&&!user.must_change_password)mountProfile(account)
+    if(route==='servico'&&main.querySelector)mountGallery()
+    const accent=main.querySelector?.('[data-accent]')
+    if(accent)accent.style.setProperty('--profile-color',accent.dataset.accent)
+    if(!prefersReducedMotion()&&main.querySelectorAll){
+      const items=main.querySelectorAll('.service-card,.profile-tabs,.social article,.listings .chips,.order-card,.ticket-row')
+      Array.from(items).slice(0,12).forEach((item,i)=>item.animate?.([{opacity:0,transform:'translateY(8px)'},{opacity:1,transform:'none'}],{...pageTransition(),delay:Math.min(i,6)*26,fill:'backwards'}))
+    }
     if(main.querySelectorAll)enhancePage(route,params,current)
     if(route==='equipe')filterTeamQueue()
-    const themeTarget=main.querySelector?.('.team-header__actions')||document.querySelector('.head-actions')
+    const themeTarget=main.querySelector?.('.team-header__actions, .auth-tools')||document.querySelector('.head-actions')
     themeTarget?.prepend?.(themeButton)
     document.documentElement.dataset.teamAdmin=String(route==='equipe'&&Boolean(main.querySelector('.team-admin')))
     const cleanupSelects=enhanceSelects(main)
-    cleanupControls=cleanupSelects
+    const cleanupFilters=mountFilters()
+    const cleanBoost=mountPromotions()
+    cleanupControls=()=>{cleanupSelects();cleanupFilters();cleanBoost()}
     cleanupImages=enhanceServiceImageEditor(main,announce)
-    if(previousView&&previousView!==route&&route!=='equipe'&&!prefersReducedMotion()){
+    if(authChanged&&!prefersReducedMotion()){
+      const direction=route==='cadastro'?1:-1
+      for(const el of main.querySelectorAll('.auth-form,.auth-copy')){
+        el.animate([{opacity:.45,transform:'translateX('+direction*8+'px)'},{opacity:1,transform:'none'}],pageTransition())
+      }
+    }else if(previousView&&(previousView!==route||publicCatalog||route==='perfil')&&!prefersReducedMotion()){
       const target=main.querySelector?.('.auth-form')||main
-      target.animate?.([{opacity:.6,transform:'translateY(5px)'},{opacity:1,transform:'translateY(0)'}],{duration:165,easing:'cubic-bezier(.22,1,.36,1)'})
+      target.animate?.([{opacity:.6,transform:'translateY(8px)'},{opacity:1,transform:'translateY(0)'}],pageTransition())
     }
-    const heroStage=main.querySelector?.('.hero-stage')
-    if(heroStage&&!prefersReducedMotion()&&window.matchMedia?.('(min-width: 821px) and (hover:hover) and (pointer:fine)').matches){
-      const {mountHeroScene}=await import('./motion.js').catch(()=>({}))
-      if(current!==version)return
-      if(mountHeroScene)cleanupMotion=mountHeroScene(heroStage)
+    const heroStage=main.querySelector?.('.orbit-hero')
+    if(heroStage){
+      heroStage.querySelector('[data-browse]').addEventListener('click',()=>{
+        const search=main.querySelector('#catalog-search')
+        search.querySelector('input').focus({preventScroll:true})
+        search.scrollIntoView({behavior:prefersReducedMotion()?'instant':'smooth',block:'start'})
+      })
+      import('./motion.js').then(({mountHeroScene})=>{
+        if(current===version)cleanupMotion=mountHeroScene(heroStage)
+      }).catch(()=>{
+        heroStage.querySelector('.orbit-fallback').hidden=false
+        window.kyzeOpening?.mark('scene')
+      })
     }
+    return true
   }catch(error){
-    if(current===version){console.error('Page render failed',error?.name||'Error');document.documentElement.dataset.teamAdmin='false';document.querySelector('.head-actions')?.prepend?.(themeButton);main.innerHTML=empty('support',({401:'Sessão expirada',403:'403 · Acesso restrito',404:'404 · Conteúdo indisponível',500:'500 · Falha temporária'})[error.status]||'Não foi possível abrir esta página.',esc(error.message),'<button data-refresh>Tentar novamente</button> '+buttonLink(error.status===401?'#entrar':'#catalogo',error.status===401?'Entrar':'Explorar serviços'))}
+    if(current!==version)return
+    window.kyzeOpening?.finish()
+    if(error.status===401)updateSession(null,'expired')
+    document.documentElement.dataset.teamAdmin='false'
+    document.querySelector('.head-actions')?.prepend?.(themeButton)
+    navigation(route)
+    const title=({400:'Dados inválidos',401:afterLogin?'Acesso não confirmado':'Sessão expirada',403:'403 · Acesso restrito',404:'404 · Conteúdo indisponível',409:'Atualização pendente',422:'Confira os dados',429:'Aguarde antes de tentar novamente',500:'500 · Falha temporária',503:'503 · Serviço indisponível'})[error.status]||'Não foi possível abrir esta página.'
+    const detail=error.status||error.name==='Error'?error.message:'Tente novamente em instantes.'
+    const retry='<button data-refresh>Tentar novamente</button> '
+    main.replaceChildren(viewFragment(empty('support',title,esc(detail),retry+buttonLink(error.status===401?routeLink('entrar',{next:destination(route,params)}):'#catalogo',error.status===401?'Entrar':'Explorar serviços'))))
+    return false
   }finally{if(current===version){main.removeAttribute('aria-busy');scheduleTeamPoll()}}
 }
 main.addEventListener('submit',async event=>{
@@ -918,17 +1238,50 @@ main.addEventListener('submit',async event=>{
     match.click()
     return
   }
+  if(action==='submit-service'){
+    const editor=formEl.previousElementSibling
+    if(!editor?.matches('form[data-action=services]')||editor.elements.id?.value!==data.id){
+      announce('Atualize a página antes de enviar este anúncio.')
+      return
+    }
+    if(editor.dataset.changed||editor.hasAttribute('aria-busy')){
+      announce('Salve o rascunho e aguarde o envio das imagens antes de publicar.')
+      editor.querySelector('button[type=submit]')?.focus()
+      return
+    }
+  }
   if(action==='service-action'&&data.action==='delete'&&!window.confirm('Excluir este anúncio e suas imagens?'))return
   if(['team/revoke','team/role','team/transfer','team/profiles/suspend'].includes(action)&&!window.confirm(action==='team/transfer'?'Confirmar repasse do pedido #'+data.id+' ao profissional?':'Confirmar alteração de acesso da conta #'+data.userId+'?'))return
   if(action==='browse'){location.hash=routeLink(data.route,{...data,route:''});return}
-  if(action==='search'){if(data.q.trim()&&recalled('history')==='on')remember('queries',JSON.stringify([...new Set([data.q.trim(),...searchHistory()])].slice(0,8)));location.hash=routeLink('catalogo',{...data,q:data.q.trim()});return}
+  if(action==='search'){
+    if(data.q.trim()&&recalled('history')==='on')remember('queries',JSON.stringify([...new Set([data.q.trim(),...searchHistory()])].slice(0,8)))
+    const next=routeLink(locationState().route==='discover'?'discover':'catalogo',{...data,q:data.q.trim()})
+    formEl.querySelector('dialog[open]')?.close('apply')
+    if(next===location.hash)await render()
+    else location.hash=next
+    return
+  }
   if(formEl.getAttribute('aria-busy')==='true')return
   const button=event.submitter||formEl.querySelector('button:not([type]),button[type=submit]')
   button.disabled=true
   formEl.setAttribute('aria-busy','true')
   announce('Processando…')
-  button.disabled=true
   try{
+    if(action==='boost'){
+      for(const k of ['id','campaign','share','base','days','duration'])if(k in data)data[k]=Number(data[k])
+      if(data.action==='start')data.accepted=formEl.elements.accepted.checked
+      await api('boost',data)
+      await render()
+      announce(data.action==='start'?'Destaque ativado.':'Destaque cancelado.')
+      return
+    }
+    if(action==='profile'){
+      if(formEl.querySelector('[data-busy]'))throw Error('Aguarde o recorte das imagens.')
+      const result=await api('profile',profileValues(formEl))
+      for(const [kind,url] of Object.entries(formEl.uploads))await api('attachments',{kind,target:user.id,image:url.split(',')[1]})
+      location.assign('/@'+result.username)
+      return
+    }
     if(action==='team/refund'&&!window.confirm('Solicitar reembolso de '+money(+data.amount)+' no pedido #'+data.id+'?'))return
     if(['team/legal','team/measures'].includes(action)&&!window.confirm('Confirmar esta alteração de governança?'))return
     if(action==='team/measures'&&data.until)data.until=new Date(data.until).toISOString()
@@ -952,8 +1305,10 @@ main.addEventListener('submit',async event=>{
       const result=await api(action,data)
       if(action==='team/legal'&&result.id){location.hash='#governanca?id='+result.id;return}
       if(action==='team/invite')teamUiState.lastInvite=result.inviteUrl
-      if(['team/tickets/reply','team/tickets/note','team/tickets/transfer','team/tickets/resolve','team/tickets/close','team/tickets/reopen'].includes(action)){teamUiState.view='tickets';teamUiState.ticket=await api('team/ticket?id='+encodeURIComponent(data.ticketId))}
-      if(action==='team/tickets/release'){teamUiState.view='tickets';teamUiState.ticket=null}
+      if(action.startsWith('team/tickets/')){
+        teamUiState.view='tickets'
+        teamUiState.ticket=['team/tickets/transfer','team/tickets/release'].includes(action)?null:{id:Number(data.ticketId)}
+      }
       if(action==='team/logout')teamUiState={}
       await render()
       announce(({
@@ -1011,12 +1366,37 @@ main.addEventListener('submit',async event=>{
     const image=action==='messages'?data.image:null
     if(action==='messages'){delete data.image;data.nonce=formEl.dataset.nonce||=crypto.randomUUID()}
     const result=await api(action,data)
+    if(action==='access-cancel'||action==='access-methods'){
+      const {route,params}=locationState()
+      if(route==='seguranca')history.replaceState(null,'','#seguranca')
+      else history.replaceState(null,'',routeLink('entrar',{next:destination(route,params)}))
+      if(await render())announce(action==='access-cancel'?'Confirmação cancelada.':'Métodos de acesso atualizados.')
+      return
+    }
     if(action==='messages'&&image)await api('attachments',{kind:'mensagem',target:result.id,image})
-    if(action.startsWith('auth/'))remember('method',action==='auth/social'?locationState().params.get('provedor'):'email')
+    if(action.startsWith('auth/')){
+      const {route,params}=locationState()
+      if(!formEl.isConnected)return
+      const method=action==='auth/social'?formEl.dataset.provider||params.get('provedor'):'email'
+      history.replaceState(null,'','#'+destination(route,params))
+      clearTimeout(noticeTimer)
+      notice.textContent=''
+      if(await render({afterLogin:true})){
+        remember('method',method)
+        announce(action==='auth/register'?'Conta criada.':action==='auth/recover'?'Acesso recuperado.':'Sessão iniciada.')
+      }
+      main.focus({preventScroll:true})
+      window.scrollTo(0,0)
+      return
+    }
     if(action==='export'){
       const url=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:'application/json'}))
       const a=document.createElement('a');a.href=url;a.download='kyze-dados.json';a.click()
-      setTimeout(()=>URL.revokeObjectURL(url),1000);formEl.reset();announce('Exportação preparada.');return
+      setTimeout(()=>URL.revokeObjectURL(url),1000)
+      formEl.reset()
+      if(!data.password)await render()
+      announce('Exportação preparada.')
+      return
     }
     if(action==='preferences'){remember('history',data.history||'off');if(!data.history)remember('queries',null)}
     if(action==='case-response'){await render();announce('Complemento registrado. Acompanhe o retorno da equipe.');return}
@@ -1037,11 +1417,15 @@ main.addEventListener('submit',async event=>{
     if(action==='checkout'||(action==='stripe/connect'&&result.url)){location.assign(trustedCheckoutUrl(result.url,action==='stripe/connect'));return}
     if(action==='orders'){location.hash=routeLink('pedidos',{id:result.id});announce('Solicitação enviada ao profissional.');return}
     const {route,params}=locationState()
-    const next=['order-action','rate'].includes(action)?routeLink('pedidos',{tipo:params.get('tipo'),id:data.id}):action.startsWith('auth/')?'#'+destination(route,params):action==='messages'?routeLink('mensagens',{thread:data.thread}):location.hash
+    const next=['order-action','rate'].includes(action)?routeLink('pedidos',{tipo:params.get('tipo'),id:data.id}):action==='messages'?routeLink('mensagens',{thread:data.thread}):location.hash
     if(next!==location.hash)location.hash=next
     else await render()
     announce(({'messages':'Mensagem enviada.','tickets':'Chamado aberto.','reply':'Complemento enviado.','services':'Rascunho salvo.','auth/login':'Sessão iniciada.','auth/register':'Conta criada.','submit-service':'Enviado para publicação.','order-action':'Pedido atualizado.','rate':'Avaliação publicada.','change-password':'Senha alterada. Você pode gerar um novo código de recuperação.','logout-others':'Outras sessões encerradas.','auth/recover':'Acesso recuperado.','stripe/connect':'Recebimento habilitado.','service-action':'Anúncio atualizado.'})[action]||'Perfil salvo.')
    }catch(error){
+    if(error.status===401&&user&&!action.startsWith('auth/')){
+      updateSession(null,'expired')
+      navigation(locationState().route)
+    }
     let message=formEl.querySelector('[role="alert"]')
     if(!message){message=document.createElement('p');message.className='form-error';message.setAttribute('role','alert');button.before(message)}
     message.textContent=error.message
@@ -1072,10 +1456,13 @@ main.addEventListener('click',async event=>{
   try{
     if(button.hasAttribute('data-preview')){
       const d=Object.fromEntries(new FormData(button.form)),dialog=document.createElement('dialog')
-      dialog.innerHTML='<button type="button">Fechar</button><h2>'+esc(d.title||'Prévia do anúncio')+'</h2><p class="body-copy">'+esc(d.description)+'</p><strong>'+money(Math.round((+d.price||0)*100))+' · '+esc(d.days)+' dia(s)</strong>'+scopeInfo(d)+readPackages(d).map(p=>'<h3>'+esc(p.name)+' · '+money(p.price)+'</h3><p>'+esc(packageSummary(p))+'</p><p>'+esc(p.scope)+'</p>').join('')
+      dialog.replaceChildren(viewFragment('<button type="button">Fechar</button><h2>'+esc(d.title||'Prévia do anúncio')+'</h2><p class="body-copy">'+esc(d.description)+'</p><strong>'+money(Math.round((+d.price||0)*100))+' · '+esc(d.days)+' dia(s)</strong>'+scopeInfo(d)+readPackages(d).map(p=>'<h3>'+esc(p.name)+' · '+money(p.price)+'</h3><p>'+esc(packageSummary(p))+'</p><p>'+esc(p.scope)+'</p>').join('')))
       for(const img of button.form.querySelectorAll('.service-image-thumb img'))dialog.append(img.cloneNode())
       dialog.querySelector('button').onclick=()=>dialog.close()
-      dialog.onclose=()=>dialog.remove()
+      dialog.onclose=()=>{
+        const transitions=dialog.getAnimations().map(animation=>animation.finished)
+        Promise.allSettled(transitions).then(()=>dialog.remove())
+      }
       main.append(dialog);dialog.showModal();return
     }
     if(button.hasAttribute('data-menu-switch')){
@@ -1107,7 +1494,7 @@ main.addEventListener('click',async event=>{
       const all=document.querySelector('#all-categories')
       all.hidden=!all.hidden
       button.setAttribute('aria-expanded',String(!all.hidden))
-      button.innerHTML=(all.hidden?'Ver todas ':'Recolher ')+icon('arrow')
+      button.replaceChildren(viewFragment((all.hidden?'Ver todas ':'Recolher ')+icon('arrow')))
     }else if(button.hasAttribute('data-refresh'))await render()
     else if(button.dataset.chat){const thread=await api('conversations',{service:Number(button.dataset.chat)});location.hash=routeLink('mensagens',{thread:thread.id})}
     else if(button.hasAttribute('data-logout')){await api('logout',{});remember('queries',null);remember('history',null);teamUiState={};location.hash='catalogo';announce('Sessão encerrada.')}
@@ -1117,21 +1504,36 @@ main.addEventListener('click',async event=>{
       await authenticateTeam(api)
       await render()
       announce('Acesso da equipe autenticado.')
-    }else if(button.dataset.teamClaim){
+    }else if(button.dataset.teamClaim||button.dataset.teamTicket){
+      if(button.disabled||teamUiState.opening)return
+      const state=teamUiState
+      const claim=Boolean(button.dataset.teamClaim)
+      const ticketId=Number(button.dataset.teamClaim||button.dataset.teamTicket)
+      if(!Number.isSafeInteger(ticketId)||ticketId<1)return
       button.disabled=true
-      announce('Assumindo chamado…')
-      await api('team/tickets/claim',{ticketId:Number(button.dataset.teamClaim)})
-      teamUiState.view='tickets'
-      teamUiState.ticket=await api('team/ticket?id='+encodeURIComponent(button.dataset.teamClaim))
-      await render()
-      announce('Chamado assumido. A conversa está aberta.')
-    }else if(button.dataset.teamTicket){
-      button.disabled=true
-      announce('Abrindo conversa…')
-      teamUiState.view='tickets'
-      teamUiState.ticket=await api('team/ticket?id='+encodeURIComponent(button.dataset.teamTicket))
-      await render()
-      announce('Conversa carregada.')    }else if(button.hasAttribute('data-team-copy')){
+      state.opening=true
+      announce(claim?'Assumindo chamado…':'Abrindo conversa…')
+      try{
+        if(claim)await api('team/tickets/claim',{ticketId})
+        if(state!==teamUiState||locationState().route!=='equipe')return
+        state.view='tickets'
+        state.ticket={id:ticketId}
+        const rendered=await render()
+        if(!rendered)return
+        if(main.querySelector('.ticket-history'))announce(claim?'Chamado assumido. A conversa está aberta.':'Conversa carregada.')
+        else announce(claim?'Atribuição registrada. Confira a fila para abrir a conversa.':'Não foi possível carregar a conversa.')
+      }catch(error){
+        if(state!==teamUiState||locationState().route!=='equipe')return
+        if(error.status===409||error.status===401){
+          state.ticket=null
+          await render()
+        }
+        announce(error.message)
+      }finally{
+        state.opening=false
+        button.disabled=false
+      }
+    }else if(button.hasAttribute('data-team-copy')){
       await navigator.clipboard.writeText(teamUiState.lastInvite)
       announce('Link do convite copiado.')
     }
@@ -1139,9 +1541,176 @@ main.addEventListener('click',async event=>{
 })
 window.addEventListener('hashchange',async event=>{
   canReturn=Boolean(event.oldURL)&&new URL(event.oldURL).origin===location.origin&&Boolean(new URL(event.oldURL).hash)
-  await render()
-  main.focus({preventScroll:true})
-  const {route,params}=locationState()
+  const completed=await render()
+  if(completed===undefined)return
+  const focusTarget=main.querySelector('#access-title')||main
+  focusTarget.focus({preventScroll:true})
   window.scrollTo(0,0)
 })
 render()
+
+function paidLabel(s){return s.featured===1?'<span class="pill">Patrocinado</span>':''}
+function sellerLink(s){
+  if(!s.username)return esc(s.name)
+  return '<a class="seller-link" href="/@'+esc(s.username)+'">'+(s.avatar?'<img alt="" src="/api/attachments?id='+Number(s.avatar)+'">':'<b>'+esc(s.name.slice(0,1))+'</b>')+esc(s.name)+'</a>'
+}
+function profileHead(p){
+  return '<header class="identity">'+pictures(p.pictures)+'<h1>'+esc(p.name)+'</h1><p>@'+esc(p.username)+'</p><p class="body-copy">'+esc(p.bio)+'</p><p>'+esc([p.showLocation&&p.location,p.joined&&"Desde "+new Date(p.joined).toLocaleDateString("pt-BR")].filter(Boolean).join(' · '))+'</p>'+
+    (p.showLinks&&p.links?p.links.split('\n').filter(url=>/^https?:\/\//i.test(url)&&URL.canParse(url)).map(url=>'<a class="external" target="_blank" rel="noopener noreferrer nofollow" href="'+esc(url)+'">'+esc(new URL(url).hostname)+' ↗</a>').join(' '):'')+'</header>'
+}
+function publicProfile(p,params){
+  const tab=params.get('aba')||'servicos'
+  const tabs=[['servicos','Serviços · '+p.total],['avaliacoes','Avaliações · '+p.count],['sobre','Sobre']]
+  const base='/@'+p.username
+  const to=n=>base+'?page='+n
+  return '<section class="social" data-accent="'+esc(p.accent)+'">'+profileHead(p)+
+    (p.sales!=null?'<p>'+p.sales+' vendas concluídas</p>':'')+
+    '<nav class="profile-tabs">'+tabs.map(([key,label])=>'<a href="'+base+'?aba='+key+'" '+(tab===key?'aria-current="page"':'')+'>'+label+'</a>').join('')+'</nav>'+
+    (tab==='avaliacoes'?p.reviews.map(r=>'<article class="surface"><strong>'+r.stars+' / 5 · '+esc(r.title)+'</strong><p>'+esc(r.body)+'</p></article>').join('')||note('Ainda não há avaliações.'):
+    tab==='sobre'?'<article class="surface"><h2>Sobre '+esc(p.name)+'</h2><p class="body-copy">'+esc(p.bio||'Sem apresentação.')+'</p></article>':
+    (p.total?cards(p.services):note('Nenhum serviço publicado.'))+(p.page>1?buttonLink(to(p.page-1),'Anterior'):'')+(p.page*24<p.total?buttonLink(to(p.page+1),'Próxima página'):''))+'</section>'
+}
+function profileEditor(p){
+  const controls=[['showPictures','Exibir foto e capa'],['showLocation','Exibir localização'],['showSales','Exibir vendas'],['showJoined','Exibir data de entrada'],['showLinks','Exibir links']]
+  const media=[['foto','Foto'],['capa','Capa']].map(([kind,label])=>'<fieldset data-crop="'+kind+'"><legend>'+label+'</legend><input type="file" aria-label="'+label+'" accept="image/jpeg,image/png,image/webp"><div hidden>'+['Zoom','Horizontal','Vertical'].map((title,i)=>'<label>'+title+'<input type="range" min="'+(i?0:100)+'" max="'+(i?100:300)+'" value="'+(i?50:100)+'"></label>').join('')+'</div></fieldset>').join('')
+  return back+'<h1>Editar perfil</h1><div class="profile-edit">'+form('profile',
+    input('Nome de exibição','name','text','maxlength="60" value="'+esc(p.name)+'"')+
+    input('@usuário','username','text','maxlength="24" pattern="[A-Za-z0-9_]{3,24}" value="'+esc(p.username)+'"')+
+    '<label>Bio <output></output><textarea name="bio" maxlength="400">'+esc(p.bio)+'</textarea></label>'+
+    optional('Localização','location',p.location)+'<label>Links · um por linha, até três<textarea maxlength="900" name="links">'+esc(p.links)+'</textarea></label>'+
+    input('Cor de destaque','accent','color','value="'+esc(p.accent)+'"')+media+controls.map(([key,label])=>check(label,key,p[key])).join(''),'Salvar perfil')+
+    '<aside class="social"><h2>Prévia pública</h2><div data-preview></div></aside></div>'
+}
+function profileValues(el){
+  const values=Object.fromEntries(new FormData(el))
+  for(const box of el.querySelectorAll('[type=checkbox]'))values[box.name]=box.checked
+  return values
+}
+function mountProfile(p){
+  const el=main.querySelector('[data-action=profile]')
+  const preview=main.querySelector('[data-preview]')
+  const sources={},uploads={}
+  const update=()=>{
+    const v=profileValues(el)
+    el.querySelector('output').textContent=v.bio.length+' / 400'
+    preview.style.setProperty('--profile-color',v.accent)
+    preview.replaceChildren(viewFragment(profileHead({...v,pictures:v.showPictures?p.pictures:[]})))
+    for(const [kind,url] of Object.entries(uploads)){
+      const img=new Image()
+      img.alt=kind
+      img.className='profile-'+kind
+      img.src=url
+      preview.querySelector('.'+img.className)?.remove()
+      preview.querySelector('header').prepend(img)
+      if(!v.showPictures)img.hidden=true
+    }
+  }
+  el.uploads=uploads
+  el.oninput=update
+  for(const group of el.querySelectorAll('[data-crop]')){
+    const kind=group.dataset.crop,file=group.querySelector('input')
+    const redraw=()=>{
+      const image=sources[kind]
+      if(!image)return
+      const [zoom,x,y]=Array.from(group.querySelectorAll('[type=range]'),i=>+i.value/100)
+      const canvas=document.createElement('canvas')
+      canvas.width=kind==='foto'?400:1200
+      canvas.height=400
+      const scale=Math.max(canvas.width/image.width,canvas.height/image.height)*zoom
+      const w=image.width*scale,h=image.height*scale
+      canvas.getContext('2d').drawImage(image,(canvas.width-w)*x,(canvas.height-h)*y,w,h)
+      uploads[kind]=canvas.toDataURL('image/webp',.84)
+      update()
+    }
+    group.querySelector('div').oninput=redraw
+    file.onchange=async()=>{
+      const f=file.files[0]
+      delete sources[kind];delete uploads[kind];update()
+      if(!f)return
+      const submit=el.querySelector('[type=submit]')
+      group.dataset.busy='true'
+      submit.disabled=true
+      try{
+        if(f.size>8388608||!/^image\/(jpeg|png|webp)$/.test(f.type))throw Error()
+        const bitmap=await createImageBitmap(f)
+        if(file.files[0]!==f)return
+        sources[kind]=bitmap
+        group.querySelector('div').hidden=false
+        redraw()
+      }catch{file.value='';announce('Escolha JPEG, PNG ou WebP de até 8 MB.')}
+      finally{delete group.dataset.busy;submit.disabled=!!el.querySelector('[data-busy]')}
+    }
+  }
+  update()
+}
+function mountGallery(){
+  const gallery=main.querySelector('.service-gallery')
+  if(!gallery)return
+  const links=[...gallery.querySelectorAll('a')]
+  const dialog=main.querySelector('.lightbox'),img=dialog.querySelector('img')
+  let index=0
+  const show=i=>{
+    index=(i+links.length)%links.length
+    img.src=links[index].href
+    img.alt=links[index].querySelector('img').alt
+    dialog.querySelector('output').textContent=(index+1)+' / '+links.length
+    if(!prefersReducedMotion())img.animate([{opacity:.4,transform:'scale(.985)'},{opacity:1,transform:'none'}],pageTransition())
+  }
+  links.forEach((link,i)=>link.onclick=e=>{e.preventDefault();show(i);dialog.showModal()})
+  dialog.onclick=e=>{
+    if(e.target===dialog||e.target.closest('[data-dismiss]'))dialog.close()
+    const step=e.target.closest('[data-step]')
+    if(step)show(index+Number(step.dataset.step))
+  }
+  dialog.onkeydown=e=>{if(e.key==='ArrowLeft')show(index-1);if(e.key==='ArrowRight')show(index+1)}
+}
+function promotion(s){
+  const active=panel.campaigns?.find(c=>c.service===s.id)
+  if(active)return '<section class="campaign"><h3>Patrocinado · '+(active.plan==='premium'?'Boost Premium':'Boost')+'</h3><p>Até '+esc(new Date(active.ends).toLocaleString('pt-BR'))+' · Comissão de '+((10000-active.share)/100)+'%</p>'+form('boost',hidden('id',s.id)+hidden('action','cancel')+hidden('campaign',active.id),'Cancelar destaque')+'</section>'
+  if(!panel.boostPlans?.length)return ''
+  return '<details class="campaign"><summary>Promover anúncio</summary>'+
+    panel.boostPlans.map(p=>'<h3>'+(p.plan==='premium'?'Boost Premium':'Boost')+'</h3>'+
+    '<p>Comissão padrão de '+((10000-p.base)/100)+'%. Nas vendas atribuídas, '+((10000-p.share)/100)+'%. Sobre o preço inicial, você receberia até '+money(Math.floor(s.price*p.share/10000))+' antes do desconto de tarifas e impostos.</p>'+
+    '<p>Vale o último clique patrocinado de um comprador identificado em até '+p.days+' dias. O pedido deve ser criado durante a campanha. Cancele quando quiser. Pedidos já feitos mantêm as condições. Sem garantia de vendas.</p>'+
+    form('boost',hidden('id',s.id)+hidden('action','start')+Object.entries(p).map(([k,v])=>hidden(k,v)).join('')+
+    selectField('Duração em dias','duration',['1','7','14','30'],'7',null)+
+    '<label class="check"><input required type="checkbox" name="accepted"> Li e aceito as condições desta campanha.</label>','Ativar destaque')).join('')+'</details>'
+}
+function spotlight(cat){
+  const promoted=cat.services?.filter(s=>s.featured===1)||[]
+  if(!promoted.length||cat.page>1)return ''
+  return '<section class="spotlight"><h2>Em destaque</h2><div class="spot-track" tabindex="0" aria-label="Serviços patrocinados">'+promoted.map(s=>
+    '<a href="#servico?id='+s.id+'" data-promo="'+esc(s.proof||'')+'"><img src="'+esc(s.images?.[0]?.url||'/crystal-poster.webp')+'" alt="" loading="lazy"><span>Patrocinado · <time data-ends="'+s.ends+'">'+esc(new Date(s.ends).toLocaleDateString('pt-BR'))+'</time></span><strong>'+esc(s.title)+'</strong>'+money(s.price)+'</a>').join('')+'</div></section>'
+}
+function mountPromotions(){
+  for(const item of main.querySelectorAll?.('[data-promo]')||[])if(item.dataset?.promo)item.addEventListener('click',promotedClick)
+  const times=main.querySelectorAll?.('[data-ends]')
+  if(!times?.length)return ()=>{}
+  let timer
+  function tick(){
+    let nearest=Infinity
+    for(const item of times){
+      const ms=Number(item.dataset.ends)-Date.now()
+      nearest=Math.min(nearest,ms)
+      const minutes=Math.max(1,Math.ceil(ms/60000))
+      item.textContent=ms<=0?'Encerrado':minutes>=1440?Math.floor(minutes/1440)+' d '+Math.floor(minutes%1440/60)+' h':Math.floor(minutes/60)+' h '+minutes%60+' min'
+    }
+    if(nearest<=0){
+      if(!main.querySelector('dialog[open]')&&document.visibilityState==='visible'){render();return}
+    }
+    timer=setTimeout(tick,nearest>0?Math.min(60000,nearest+200):5000)
+  }
+  tick()
+  return ()=>clearTimeout(timer)
+}
+
+async function promotedClick(event){
+  const link=event.target.closest?.('a')
+  const proof=link?.closest('[data-promo]')?.dataset.promo
+  if(!proof||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||event.button!==0)return
+  if(!/^(?:#servico\?id=|\/servicos\/)\d+$/.test(link.getAttribute('href')))return
+  event.preventDefault()
+  const current=version
+  await api('boost',{action:'click',proof}).catch(()=>null)
+  if(current===version)location.assign(link.href)
+}

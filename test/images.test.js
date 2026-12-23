@@ -15,7 +15,7 @@ function fixture(){
   const media={async put(key,value,options){objects.set(key,{bytes:Buffer.from(value),options,httpEtag:'"fixture"'})},async get(key){const object=objects.get(key);return object?{body:object.bytes,httpEtag:object.httpEtag,httpMetadata:object.options.httpMetadata}:null},async delete(key){objects.delete(key)}}
   const env={MEDIA:media,MARKETPLACE:{idFromName:name=>name,get(){return new Marketplace({storage},env)}}}
   const call=(path,init)=>worker.fetch(new Request(origin+path,init),env)
-  return{db,objects,origin,call,close:()=>db.close()}
+  return{db,objects,origin,call,env,media,close:()=>db.close()}
 }
 test('imagens de serviço: valida assinatura, remove EXIF, aplica propriedade e permite ordenar/remover via R2',async t=>{
   const f=fixture();t.after(f.close)
@@ -50,6 +50,57 @@ test('imagens de serviço: valida assinatura, remove EXIF, aplica propriedade e 
   assert.equal((await f.call('/api/service-images/reorder',{method:'POST',headers:{'Content-Type':'application/json',Origin:f.origin,Cookie:cookie},body:JSON.stringify({serviceId,imageIds:[image.id]})})).status,200)
   assert.equal((await f.call('/api/service-images/delete',{method:'POST',headers:{'Content-Type':'application/json',Origin:f.origin,Cookie:cookie},body:JSON.stringify({serviceId,imageId:image.id})})).status,200)
   assert.equal(f.objects.size,0)
+  const send=(body,credentials=cookie)=>f.call('/api/service-images',{method:'POST',headers:{Origin:f.origin,Cookie:credentials},body})
+  const ids=[]
+  for(let n=0;n<6;n++)ids.push((await (await send(form)).json()).image.id)
+  assert.equal((await send(form)).status,409)
+  form.set('replaceId',String(ids[0]))
+  assert.equal((await send(form,outsiderCookie)).status,404)
+  const key=f.db.prepare('SELECT object_key FROM service_images WHERE id=?').get(ids[0]).object_key
+  const replacement=await send(form)
+  assert.equal(replacement.status,201)
+  assert.equal((await replacement.json()).image.position,0)
+  assert.equal(f.objects.has(key),false)
+  assert.equal(f.objects.size,6)
+  assert.equal((await send(form)).status,409)
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM service_images').get().n,6)
+  const action=(action,id=serviceId)=>f.call('/api/service-action',{method:'POST',headers:{Origin:f.origin,Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify({id,action})})
+  const originalPut=f.media.put
+  const copying=Promise.withResolvers(),resume=Promise.withResolvers()
+  f.media.put=async(...args)=>{copying.resolve();await resume.promise;await originalPut(...args)}
+  const duplicate=action('duplicate')
+  await copying.promise
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM services').get().n,1)
+  resume.resolve()
+  const copied=await duplicate
+  assert.equal(copied.status,201)
+  const duplicateId=(await copied.json()).id
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM service_images WHERE service_id=?').get(duplicateId).n,6)
+
+  const deleting=Promise.withResolvers(),allowDelete=Promise.withResolvers()
+  const originalDelete=f.media.delete
+  let failOnce=true
+  f.media.delete=async key=>{
+    deleting.resolve()
+    await allowDelete.promise
+    if(failOnce){failOnce=false;throw Error('storage unavailable')}
+    return originalDelete(key)
+  }
+  const deletion=action('delete',duplicateId)
+  await deleting.promise
+  assert.equal(f.db.prepare('SELECT id FROM services WHERE id=?').get(duplicateId),undefined)
+  assert.equal((await action('delete',duplicateId)).status,404)
+  const submit=await f.call('/api/submit-service',{method:'POST',headers:{Origin:f.origin,Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify({id:duplicateId})})
+  assert.equal(submit.status,409)
+  allowDelete.resolve()
+  assert.equal((await deletion).status,200)
+  assert.equal(f.objects.size,7)
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM media_removals').get().n,1)
+  const jobs=[]
+  await worker.scheduled({scheduledTime:Date.now()},f.env,{waitUntil:job=>jobs.push(job)})
+  await Promise.all(jobs)
+  assert.equal(f.objects.size,6)
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM media_removals').get().n,0)
 })
 test('sanitizer rejeita PNG adulterado e dimensões abusivas',async()=>{
   const {sanitizeServiceImage}=await import('../src/images.js')

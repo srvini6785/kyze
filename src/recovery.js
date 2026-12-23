@@ -16,6 +16,11 @@ export async function passwordHash(value){
 }
 export async function verifyPassword(password,encoded){
   if(typeof password!=='string'||!password.length||password.length>128)return false
+  if(!encoded||encoded==='!external'){
+    // Match the work of a regular account without enabling a password for it.
+    await bcrypt.compare(material(password),'$2b$12$'+'a'.repeat(53))
+    return false
+  }
   if(encoded?.startsWith(format))return bcrypt.compare(material(password),encoded.slice(format.length))
   const [salt,hash]=(encoded||'unused.'+'0'.repeat(128)).split('.')
   const actual=await derive(password,salt,64)

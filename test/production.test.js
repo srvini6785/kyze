@@ -36,6 +36,29 @@ function setup(t){
   return {db,api}
 }
 const signature=(db,k)=>manifest(db,k).map(d=>d.id+'-'+d.digest).join(',')
+test('busca por intenção usa idioma publicado, prazo, preço em centavos e perfil geográfico',t=>{
+  const {db}=setup(t)
+  db.exec(`INSERT INTO services VALUES
+    (4,1,'Integração de bot no Discord','Automação de atendimento','Bots e automações',2500,4,'published'),
+    (5,1,'Modelagem 3D','Modelos para jogos','Modelagem 3D',12999,6,'published'),
+    (6,1,'Edição de vídeos','Edição para YouTube','Edição de vídeos',4501,1,'published'),
+    (7,1,'Modelagem 3D','Rascunho','Modelagem 3D',100,1,'draft');`)
+  const results=(q,params={})=>searchCatalog(db,new URLSearchParams({q,...params})).services.map(x=>x.id)
+  assert.ok(results('Preciso de alguém para editar vídeos para TikTok.').includes(1))
+  assert.deepEqual(results('Quero criar uma identidade visual para minha empresa.'),[2])
+  assert.deepEqual(results('Desenvolvedor para criar um bot de Discord.'),[4])
+  assert.deepEqual(results('Profissional que fale português e trabalhe com modelagem 3D.'),[5])
+  assert.deepEqual(results('Profissional que fale alemão e trabalhe com modelagem 3D.'),[])
+  assert.equal(results('Editor de vídeo com entrega rápida.')[0],6)
+  assert.equal(results('Editor de vídeo com entrega rápida.',{sort:'price'})[0],1)
+  assert.deepEqual(results('',{minPrice:'45.01',maxPrice:'45.01'}),[6])
+  assert.deepEqual(results('',{maxPrice:'24,99'}),[])
+  assert.deepEqual(results('',{minPrice:'45',maxPrice:'45'}),[1])
+  assert.throws(()=>results('',{maxPrice:'45.001'}),{status:400})
+  assert.throws(()=>results('',{state:'SP',country:'PT'}),{status:400})
+  assert.throws(()=>results('',{state:'RJ',country:'BR',region:'Norte'}),{status:400})
+  assert.deepEqual(results('Pintura de submarinos'),[])
+})
 test('FTS, sinônimos, erro de grafia, geografia, atributos e paginação no banco',t=>{
   const {db}=setup(t),query=p=>searchCatalog(db,new URLSearchParams(p))
   for(const q of ['edição para TikTok','ediçao','tiktko','curt','Blender','animação'])assert.ok(query({q}).services.some(s=>s.id===1),q)

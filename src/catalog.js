@@ -33,6 +33,12 @@ export function installSearch(db) {
 function positive(params,name,limit) {
   const raw=params.get(name)
   if(!raw)return null
+  if(name==='minPrice'||name==='maxPrice'){
+    if(!/^\d{1,7}([.,]\d{1,2})?$/.test(raw))throw Object.assign(new Error('Use um preço com até duas casas decimais.'),{status:400})
+    const cents=Math.round(Number(raw.replace(',','.'))*100)
+    if(cents<1||cents>limit*100)throw Object.assign(new Error('Revise o preço informado.'),{status:400})
+    return cents
+  }
   const value=Number(raw)
   if(!Number.isSafeInteger(value)||value<1||value>limit)throw Object.assign(new Error('Revise o filtro de preço ou prazo.'),{status:400})
   return value

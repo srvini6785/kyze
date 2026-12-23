@@ -20,6 +20,7 @@ for(const [name,hash] of [['catálogo','#catalogo'],['entrada','#entrar'],['serv
 }
 test('combobox de categoria opera por teclado e expõe listbox',async({page})=>{
   await mockPage(page);await page.goto('/#catalogo')
+  await expect(page.locator('#opening')).toBeHidden()
   const combo=page.getByRole('combobox',{name:'Categoria'});await combo.focus();await page.keyboard.press('Enter')
   await expect(combo).toHaveAttribute('aria-expanded','true')
   await expect(page.getByRole('listbox')).toBeVisible()
@@ -31,5 +32,9 @@ test('captura visual da landing responsiva (Chromium)',async({page},testInfo)=>{
   test.skip(testInfo.project.name!=='Chromium Desktop','Snapshot de referência mantido no Chromium Desktop.')
   await mockPage(page);await page.setViewportSize({width:1440,height:1000});await page.goto('/#catalogo')
   await expect(page.getByRole('heading',{name:/Encontre quem/})).toBeVisible()
-  await expect(page).toHaveScreenshot('kyze-catalog-desktop.png',{fullPage:true,animations:'disabled',caret:'hide'})
+  await expect(page.locator('#opening')).toBeHidden()
+  await page.locator('.orbit-core img').evaluate(image=>image.decode())
+  await expect.poll(()=>page.locator('.orbit-light').evaluate(canvas=>canvas.width)).toBeGreaterThan(300)
+  // A rasterização do brilho em Canvas pode diferir em alguns subpixels entre GPUs.
+  await expect(page).toHaveScreenshot('kyze-catalog-desktop.png',{maxDiffPixels:5,fullPage:true,animations:'disabled',caret:'hide',timeout:15000})
 })
